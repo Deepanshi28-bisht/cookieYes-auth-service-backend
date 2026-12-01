@@ -6,6 +6,8 @@ const cookieParser = require('cookie-parser');
 
 const env = require('./config/env');
 const authRoutes = require('./routes/auth.routes');
+const categoryRoutes = require('./routes/category.routes');
+const cookieRoutes = require('./routes/cookie.routes');
 const { notFound, errorHandler } = require('./middlewares/error.middleware');
 
 const app = express();
@@ -17,6 +19,8 @@ app.use(express.json());
 app.use(cookieParser());
 
 app.use('/api/auth', authRoutes);
+app.use('/api/categories', categoryRoutes);
+app.use('/api/cookies', cookieRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

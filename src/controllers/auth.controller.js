@@ -10,6 +10,7 @@ const {
   hashToken,
 } = require('../utils/token');
 const { sendPasswordResetEmail } = require('../utils/email');
+const formatUser = require('../utils/formatUser');
 
 const REFRESH_COOKIE_NAME = 'refreshToken';
 const REFRESH_COOKIE_OPTIONS = {
@@ -42,7 +43,7 @@ const register = asyncHandler(async (req, res) => {
     success: true,
     message: 'Account created successfully',
     data: {
-      user: { id: user._id, name: user.name, email: user.email },
+      user: formatUser(user),
       accessToken,
     },
   });
@@ -63,7 +64,7 @@ const login = asyncHandler(async (req, res) => {
     success: true,
     message: 'Logged in successfully',
     data: {
-      user: { id: user._id, name: user.name, email: user.email },
+      user: formatUser(user),
       accessToken,
     },
   });
@@ -101,10 +102,11 @@ const logout = asyncHandler(async (req, res) => {
 
 // GET /api/auth/me
 const getMe = asyncHandler(async (req, res) => {
+console.log("hello world test `")
   res.status(200).json({
     success: true,
     data: {
-      user: { id: req.user._id, name: req.user.name, email: req.user.email },
+      user: formatUser(req.user),
     },
   });
 });
