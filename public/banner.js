@@ -3,15 +3,23 @@
 // and writes its own first-party cookie in the visitor's browser.
 //
 // Usage: <script src="https://your-api.example.com/banner.js" data-site-id="..."></script>
+//
+// Optional attributes:
+//   data-region="us" | "eu" — with the "GDPR & US State Laws" template,
+//     force which banner is shown instead of guessing from the time zone.
+//
+// Any element on the page with a data-cky-revisit attribute reopens the
+// consent preferences when clicked (useful when the floating revisit
+// button is turned off).
 (function () {
   'use strict';
 
   var COOKIE_NAME = 'cky_consent';
-  var COOKIE_DAYS = 365;
 
   var currentScript = document.currentScript;
   var siteId = currentScript && currentScript.getAttribute('data-site-id');
   var apiBase = currentScript.getAttribute('data-api') || new URL(currentScript.src).origin;
+  var regionOverride = (currentScript.getAttribute('data-region') || '').toLowerCase();
   // Same folder as banner.js unless overridden — this is the existing
   // bundled copy, used whenever the site id isn't set up yet.
   var configUrl = currentScript.getAttribute('data-config') || new URL('config.json', currentScript.src).href;
@@ -33,6 +41,69 @@
     preferenceCenter: 'center', // 'center' | 'sidebar' | 'pushdown'
     categoriesOnFirstLayer: false,
   };
+
+  // Banner text from the dashboard's Content tab. Kept in step with
+  // server/src/data/bannerContent.js, which the API fills in from.
+  var DEFAULT_CONTENT = {
+    notice: {
+      title: 'We value your privacy',
+      message: 'We use cookies to enhance your browsing experience, serve personalised ads or content, and analyse our traffic. By clicking "Accept All", you consent to our use of cookies.',
+      privacyLinkText: 'Cookie Policy',
+      privacyLinkUrl: '',
+      acceptLabel: 'Accept All',
+      acceptEnabled: true,
+      rejectLabel: 'Reject All',
+      rejectEnabled: true,
+      customiseLabel: 'Customise',
+      customiseEnabled: true,
+      closeButton: false,
+    },
+    preference: {
+      title: 'Customise Consent Preferences',
+      overview: 'We use cookies to help you navigate efficiently and perform certain functions. You will find detailed information about all cookies under each consent category below.',
+      saveLabel: 'Save My Preferences',
+      showMoreLabel: 'Show more',
+      showLessLabel: 'Show less',
+    },
+    cookieList: {
+      cookieHeading: 'Cookie',
+      durationHeading: 'Duration',
+      descriptionHeading: 'Description',
+      emptyText: 'No cookies to display.',
+    },
+    optOut: {
+      linkLabel: 'Do Not Sell or Share My Personal Information',
+      title: 'Opt-out Preferences',
+      description: 'You can opt out of the sale or sharing of your personal information by ticking the box below and saving.',
+      cancelLabel: 'Cancel',
+    },
+    revisit: { enabled: true, position: 'left', hoverText: 'Consent Preferences' },
+  };
+
+  // General tab: which law the banner follows, how long consent lasts, and
+  // whether the page reloads once the visitor chooses.
+  var DEFAULT_GENERAL = {
+    consentTemplate: 'gdpr', // 'gdpr' (opt-in) | 'us' (opt-out) | 'gdpr_us' (by visitor region)
+    consentExpiryDays: 365,
+    reloadOnConsent: false,
+  };
+
+  // Privacy overviews longer than this are cut short behind "Show more".
+  var OVERVIEW_PREVIEW_LENGTH = 200;
+
+  // With "GDPR & US State Laws" there's no IP lookup here, so the visitor's
+  // time zone decides: US zones get the opt-out banner, everyone else GDPR.
+  var US_TIME_ZONE = /^(America\/(New_York|Detroit|Chicago|Denver|Phoenix|Los_Angeles|Anchorage|Juneau|Sitka|Metlakatla|Yakutat|Nome|Adak|Boise|Menominee|Indiana\/[A-Za-z_]+|Kentucky\/[A-Za-z_]+|North_Dakota\/[A-Za-z_]+)|Pacific\/Honolulu|US\/[A-Za-z_-]+)$/;
+
+  function isUsVisitor() {
+    if (regionOverride === 'us') return true;
+    if (regionOverride === 'eu') return false;
+    try {
+      return US_TIME_ZONE.test(Intl.DateTimeFormat().resolvedOptions().timeZone || '');
+    } catch (e) {
+      return false;
+    }
+  }
 
   // Colours come from the dashboard's Colours tab as
   // { notice: { acceptBackground: '#..' }, preference: {...}, revisit: {...} }
@@ -72,8 +143,12 @@
     '.cky-popup{width:560px;max-width:calc(100% - 32px);top:50%;left:50%;transform:translate(-50%,-50%);border-radius:6px;}' +
     '.cky-title{font-size:18px;font-weight:700;margin:0 0 8px;}' +
     '.cky-notice .cky-title{color:var(--cky-notice-title,#212121);}' +
+    '.cky-has-close .cky-title{padding-right:28px;}' +
+    '.cky-notice-close{position:absolute;top:10px;right:12px;}' +
     '.cky-body{display:flex;align-items:center;gap:24px;}' +
-    '.cky-text{margin:0;flex:1;}' +
+    '.cky-text{margin:0;flex:1;white-space:pre-line;}' +
+    '.cky-link{color:inherit;font-weight:600;text-decoration:underline;}' +
+    '.cky-dns{display:inline-block;margin-top:8px;padding:0;background:none;border:0;font:inherit;font-weight:600;text-decoration:underline;cursor:pointer;color:var(--cky-notice-customise-text,#1863dc);}' +
     '.cky-buttons{display:flex;gap:10px;flex-shrink:0;}' +
     '.cky-box .cky-body,.cky-popup .cky-body{flex-direction:column;align-items:stretch;gap:14px;}' +
     '.cky-btn{flex:1;padding:9px 18px;border:2px solid;border-radius:2px;font:inherit;font-weight:500;cursor:pointer;white-space:nowrap;}' +
@@ -92,29 +167,47 @@
     '.cky-pref-sidebar{width:420px;max-width:90%;top:0;bottom:0;left:0;}' +
     '.cky-pref-head{display:flex;align-items:center;justify-content:space-between;padding:16px 22px;border-bottom:1px solid var(--cky-preference-border,#eee);}' +
     '.cky-pref-head .cky-title{margin:0;}' +
-    '.cky-close{background:none;border:0;font-size:24px;line-height:1;cursor:pointer;color:inherit;}' +
+    '.cky-close{background:none;border:0;font-size:24px;line-height:1;cursor:pointer;color:inherit;padding:0 2px;}' +
     '.cky-pref-body{padding:4px 22px;overflow-y:auto;flex:1;}' +
+    '.cky-overview{margin:12px 0 4px;font-size:13px;white-space:pre-line;}' +
+    '.cky-more{background:none;border:0;padding:0;margin-left:4px;font:inherit;font-weight:600;cursor:pointer;color:var(--cky-preference-toggle-on,#1863dc);}' +
     '.cky-pushdown{margin-top:12px;border-top:1px solid var(--cky-notice-border,#eee);max-height:50vh;overflow-y:auto;}' +
     '.cky-cat{padding:12px 0;border-bottom:1px solid var(--cky-preference-border,#f0f0f0);}' +
     '.cky-cat:last-child{border-bottom:0;}' +
     '.cky-cat-head{display:flex;justify-content:space-between;align-items:center;gap:12px;}' +
+    '.cky-cat-toggle{display:flex;align-items:center;gap:8px;background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left;}' +
+    '.cky-chevron{width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s;flex-shrink:0;}' +
+    '.cky-cat-toggle[aria-expanded="true"] .cky-chevron{transform:rotate(45deg);}' +
     '.cky-cat p{margin:6px 0 0;font-size:13px;opacity:.8;}' +
+    '.cky-cookies{margin-top:10px;display:flex;flex-direction:column;gap:8px;}' +
+    '.cky-cookie{width:100%;border-collapse:collapse;font-size:12px;background:rgba(127,127,127,.08);border-radius:4px;}' +
+    '.cky-cookie th,.cky-cookie td{padding:5px 10px;text-align:left;vertical-align:top;}' +
+    '.cky-cookie th{width:30%;font-weight:600;}' +
+    '.cky-empty{margin-top:10px;padding:10px;font-size:12px;text-align:center;background:rgba(127,127,127,.08);border-radius:4px;}' +
     '.cky-always{font-size:12px;font-weight:600;color:#008000;}' +
     '.cky-switch{appearance:none;-webkit-appearance:none;width:38px;height:20px;border-radius:10px;background:var(--cky-preference-toggle-off,#d0d5d2);position:relative;cursor:pointer;margin:0;flex-shrink:0;}' +
     '.cky-switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s;}' +
     '.cky-switch:checked{background:var(--cky-preference-toggle-on,#1863dc);}' +
     '.cky-switch:checked::after{transform:translateX(18px);}' +
     '.cky-switch:focus-visible{outline:2px solid var(--cky-preference-toggle-on,#1863dc);outline-offset:2px;}' +
+    '.cky-optout-check{display:flex;align-items:center;gap:10px;margin:14px 0;font-weight:600;cursor:pointer;}' +
+    '.cky-optout-check input{width:18px;height:18px;margin:0;accent-color:var(--cky-preference-toggle-on,#1863dc);}' +
     '.cky-pref-foot{display:flex;gap:10px;padding:14px 22px;border-top:1px solid var(--cky-preference-border,#eee);}' +
     '.cky-pushdown .cky-pref-foot{padding:12px 0 4px;}' +
-    '.cky-revisit{position:fixed;left:20px;bottom:20px;z-index:2147483644;width:48px;height:48px;border-radius:50%;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;background:var(--cky-revisit-background,#0056a7);color:var(--cky-revisit-icon,#fff);box-shadow:0 2px 8px rgba(0,0,0,.25);}' +
+    '.cky-revisit{position:fixed;bottom:20px;z-index:2147483644;width:48px;height:48px;border-radius:50%;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;background:var(--cky-revisit-background,#0056a7);color:var(--cky-revisit-icon,#fff);box-shadow:0 2px 8px rgba(0,0,0,.25);}' +
+    '.cky-revisit-left{left:20px;}' +
+    '.cky-revisit-right{right:20px;}' +
+    '.cky-revisit::after{content:attr(data-tooltip);position:absolute;bottom:50%;transform:translateY(50%);white-space:nowrap;background:#4e4b66;color:#fff;font-size:12px;padding:4px 8px;border-radius:4px;opacity:0;pointer-events:none;transition:opacity .15s;}' +
+    '.cky-revisit-left::after{left:calc(100% + 10px);}' +
+    '.cky-revisit-right::after{right:calc(100% + 10px);}' +
+    '.cky-revisit:hover::after,.cky-revisit:focus-visible::after{opacity:1;}' +
     '@media (max-width:640px){.cky-body,.cky-buttons,.cky-pref-foot{flex-direction:column;align-items:stretch;}' +
     '.cky-body{gap:12px;}.cky-box{left:16px!important;right:16px!important;bottom:16px;width:auto;}}';
 
   var COOKIE_ICON =
     '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5Zm-3.5 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm-7 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/></svg>';
 
-  // Category copy comes from the site owner's dashboard — never trust it as HTML.
+  // Everything shown comes from the site owner's dashboard — never trust it as HTML.
   function escapeHtml(value) {
     return String(value == null ? '' : value)
       .replace(/&/g, '&amp;')
@@ -133,15 +226,31 @@
     }
   }
 
+  // Fills any section/field the server (or config.json) left out with the default.
+  function mergeContent(content) {
+    var merged = {};
+    Object.keys(DEFAULT_CONTENT).forEach(function (section) {
+      merged[section] = Object.assign({}, DEFAULT_CONTENT[section], (content && content[section]) || {});
+    });
+    return merged;
+  }
+
   function renderBanner(result) {
     var categories = result.categories;
     var layout = Object.assign({}, DEFAULT_LAYOUT, result.layout || {});
+    var content = mergeContent(result.content);
+    var general = Object.assign({}, DEFAULT_GENERAL, result.general || {});
+    var expiryDays = Number(general.consentExpiryDays) > 0 ? Number(general.consentExpiryDays) : DEFAULT_GENERAL.consentExpiryDays;
     var savedChoices = readSavedChoices();
+
+    // 'gdpr': opt-in — nothing but "necessary" until the visitor agrees.
+    // 'us':   opt-out — everything on until the visitor says "Do Not Sell".
+    var mode = general.consentTemplate === 'us' || (general.consentTemplate === 'gdpr_us' && isUsVisitor()) ? 'us' : 'gdpr';
 
     var choices = {};
     categories.forEach(function (category) {
       choices[category.key] =
-        category.key === 'necessary' || !!(savedChoices && savedChoices[category.key]);
+        category.key === 'necessary' || (savedChoices ? !!savedChoices[category.key] : mode === 'us');
     });
 
     var style = document.createElement('style');
@@ -154,14 +263,35 @@
     document.body.appendChild(root);
 
     // 'notice'      — first layer (no consent yet)
-    // 'preferences' — preference centre open
-    // 'revisit'     — consent given: only the revisit button
+    // 'preferences' — GDPR preference centre open
+    // 'optout'      — US "Do Not Sell" dialog open
+    // 'revisit'     — consent given: only the revisit button (if enabled)
     var view = savedChoices ? 'revisit' : 'notice';
-    // Where the preference centre was opened from: push-down needs the notice.
+    // Where the preference centre / opt-out dialog was opened from, so
+    // closing it goes back there (and push-down knows the notice is gone).
     var openedFromRevisit = false;
+    var overviewExpanded = false;
+    var expandedCategories = {};
 
     function isPushdown() {
       return layout.preferenceCenter === 'pushdown' && !openedFromRevisit;
+    }
+
+    function isOptedOut() {
+      return categories.some(function (category) {
+        return category.key !== 'necessary' && !choices[category.key];
+      });
+    }
+
+    function policyLink() {
+      var url = content.notice.privacyLinkUrl;
+      if (!url || !/^https?:\/\//i.test(url)) return '';
+      return ' <a class="cky-link" href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' +
+        escapeHtml(content.notice.privacyLinkText) + '</a>';
+    }
+
+    function closeButton(action, label) {
+      return '<button class="cky-close" data-action="' + action + '" aria-label="' + escapeHtml(label) + '">&times;</button>';
     }
 
     function checkbox(category, className) {
@@ -174,24 +304,57 @@
       );
     }
 
+    function cookieList(category) {
+      var cookies = category.cookies || [];
+      var list = content.cookieList;
+      if (!cookies.length) return '<div class="cky-empty">' + escapeHtml(list.emptyText) + '</div>';
+      return '<div class="cky-cookies">' + cookies.map(function (cookie) {
+        return '<table class="cky-cookie"><tbody>' +
+          '<tr><th scope="row">' + escapeHtml(list.cookieHeading) + '</th><td>' + escapeHtml(cookie.cookieId) + '</td></tr>' +
+          '<tr><th scope="row">' + escapeHtml(list.durationHeading) + '</th><td>' + escapeHtml(cookie.duration) + '</td></tr>' +
+          '<tr><th scope="row">' + escapeHtml(list.descriptionHeading) + '</th><td>' + escapeHtml(cookie.description) + '</td></tr>' +
+          '</tbody></table>';
+      }).join('') + '</div>';
+    }
+
     function categoryList() {
       return categories
         .map(function (category) {
+          var key = escapeHtml(category.key);
+          var expanded = !!expandedCategories[category.key];
           var control = category.key === 'necessary' ? '<span class="cky-always">Always Active</span>' : checkbox(category, 'cky-switch');
           return (
-            '<div class="cky-cat"><div class="cky-cat-head"><strong>' + escapeHtml(category.label) + '</strong>' + control + '</div>' +
-            '<p>' + escapeHtml(category.description) + '</p></div>'
+            '<div class="cky-cat"><div class="cky-cat-head">' +
+            '<button class="cky-cat-toggle" data-action="toggle-category" data-category="' + key + '" aria-expanded="' + expanded + '">' +
+            '<span class="cky-chevron" aria-hidden="true"></span><strong>' + escapeHtml(category.label) + '</strong></button>' +
+            control + '</div>' +
+            '<p>' + escapeHtml(category.description) + '</p>' +
+            (expanded ? cookieList(category) : '') +
+            '</div>'
           );
         })
         .join('');
     }
 
-    var preferenceFooter =
-      '<div class="cky-pref-foot">' +
-      '<button class="cky-btn cky-btn-reject" data-action="reject-all">Reject All</button>' +
-      '<button class="cky-btn cky-btn-save" data-action="save">Save My Preferences</button>' +
-      '<button class="cky-btn cky-btn-accept" data-action="accept-all">Accept All</button>' +
-      '</div>';
+    function overview() {
+      var text = content.preference.overview;
+      var isLong = text.length > OVERVIEW_PREVIEW_LENGTH;
+      var shown = isLong && !overviewExpanded ? text.slice(0, OVERVIEW_PREVIEW_LENGTH).replace(/\s+\S*$/, '') + '…' : text;
+      return '<p class="cky-overview">' + escapeHtml(shown) +
+        (isLong
+          ? '<button class="cky-more" data-action="toggle-overview" aria-expanded="' + overviewExpanded + '">' +
+            escapeHtml(overviewExpanded ? content.preference.showLessLabel : content.preference.showMoreLabel) + '</button>'
+          : '') +
+        '</p>';
+    }
+
+    function preferenceFooter() {
+      return '<div class="cky-pref-foot">' +
+        '<button class="cky-btn cky-btn-reject" data-action="reject-all">' + escapeHtml(content.notice.rejectLabel) + '</button>' +
+        '<button class="cky-btn cky-btn-save" data-action="save">' + escapeHtml(content.preference.saveLabel) + '</button>' +
+        '<button class="cky-btn cky-btn-accept" data-action="accept-all">' + escapeHtml(content.notice.acceptLabel) + '</button>' +
+        '</div>';
+    }
 
     // Re-reads every checkbox currently on screen into `choices`, so a
     // toggle survives switching between the notice and the preference centre.
@@ -201,9 +364,10 @@
       });
     }
 
-    function noticeHtml() {
+    function gdprNoticeInner() {
+      var notice = content.notice;
       var preferenceOpen = view === 'preferences';
-      var inlineCategories = layout.categoriesOnFirstLayer && !preferenceOpen
+      var inlineCategories = layout.categoriesOnFirstLayer && notice.customiseEnabled && !preferenceOpen
         ? '<div class="cky-inline">' +
           categories.map(function (category) {
             return '<label>' + checkbox(category) + escapeHtml(category.label) + '</label>';
@@ -213,24 +377,62 @@
 
       // With categories on the first layer, "Accept All"'s neighbour saves
       // what the visitor ticked instead of opening the preference centre.
-      var secondary = layout.categoriesOnFirstLayer
-        ? '<button class="cky-btn cky-btn-customise" data-action="save">Save</button>'
-        : '<button class="cky-btn cky-btn-customise" data-action="toggle-preferences" aria-expanded="' + preferenceOpen + '">' +
-          (isPushdown() && preferenceOpen ? 'Hide preferences' : 'Customise') + '</button>';
+      var secondary = '';
+      if (notice.customiseEnabled) {
+        secondary = layout.categoriesOnFirstLayer
+          ? '<button class="cky-btn cky-btn-customise" data-action="save">' + escapeHtml(content.preference.saveLabel) + '</button>'
+          : '<button class="cky-btn cky-btn-customise" data-action="toggle-preferences" aria-expanded="' + preferenceOpen + '">' +
+            escapeHtml(notice.customiseLabel) + '</button>';
+      }
+
+      var buttons = secondary +
+        (notice.rejectEnabled ? '<button class="cky-btn cky-btn-reject" data-action="reject-all">' + escapeHtml(notice.rejectLabel) + '</button>' : '') +
+        (notice.acceptEnabled ? '<button class="cky-btn cky-btn-accept" data-action="accept-all">' + escapeHtml(notice.acceptLabel) + '</button>' : '');
 
       return (
-        '<div class="cky-notice cky-' + escapeHtml(layout.noticeType) + ' cky-pos-' + escapeHtml(layout.position) +
-        '" role="dialog" aria-label="Cookie consent">' +
-        '<p class="cky-title">We value your privacy</p>' +
-        '<div class="cky-body"><p class="cky-text">We use cookies to enhance your browsing experience, serve personalised ads or content, and analyse our traffic. By clicking "Accept All", you consent to our use of cookies.</p>' +
-        '<div class="cky-buttons">' + secondary +
-        '<button class="cky-btn cky-btn-reject" data-action="reject-all">Reject All</button>' +
-        '<button class="cky-btn cky-btn-accept" data-action="accept-all">Accept All</button>' +
-        '</div></div>' +
+        '<div class="cky-body"><p class="cky-text">' + escapeHtml(notice.message) + policyLink() + '</p>' +
+        (buttons ? '<div class="cky-buttons">' + buttons + '</div>' : '') +
+        '</div>' +
         inlineCategories +
-        (isPushdown() && preferenceOpen ? '<div class="cky-pushdown">' + categoryList() + preferenceFooter + '</div>' : '') +
+        (isPushdown() && preferenceOpen
+          ? '<div class="cky-pushdown">' + overview() + categoryList() + preferenceFooter() + '</div>'
+          : '')
+      );
+    }
+
+    function usNoticeInner() {
+      return (
+        '<div class="cky-body"><p class="cky-text">' + escapeHtml(content.notice.message) + policyLink() +
+        '<br><button class="cky-dns" data-action="open-optout">' + escapeHtml(content.optOut.linkLabel) + '</button></p></div>'
+      );
+    }
+
+    function noticeHtml() {
+      // A US notice has no buttons, so it always gets the [X] to dismiss it.
+      var hasClose = mode === 'us' || content.notice.closeButton;
+      return (
+        '<div class="cky-notice cky-' + escapeHtml(layout.noticeType) + ' cky-pos-' + escapeHtml(layout.position) +
+        (hasClose ? ' cky-has-close' : '') + '" role="dialog" aria-label="Cookie consent">' +
+        (hasClose ? '<div class="cky-notice-close">' + closeButton('close-notice', 'Close') + '</div>' : '') +
+        '<p class="cky-title">' + escapeHtml(content.notice.title) + '</p>' +
+        (mode === 'us' ? usNoticeInner() : gdprNoticeInner()) +
         '<div class="cky-powered">Powered by <strong>CookieYes</strong></div>' +
         '</div>'
+      );
+    }
+
+    function optOutHtml() {
+      var optOut = content.optOut;
+      return (
+        '<div class="cky-pref cky-pref-center" role="dialog" aria-label="' + escapeHtml(optOut.title) + '">' +
+        '<div class="cky-pref-head"><p class="cky-title">' + escapeHtml(optOut.title) + '</p>' + closeButton('cancel-optout', 'Close') + '</div>' +
+        '<div class="cky-pref-body"><p class="cky-overview">' + escapeHtml(optOut.description) + policyLink() + '</p>' +
+        '<label class="cky-optout-check"><input type="checkbox" data-optout' + (isOptedOut() ? ' checked' : '') + '>' +
+        escapeHtml(optOut.linkLabel) + '</label></div>' +
+        '<div class="cky-pref-foot">' +
+        '<button class="cky-btn cky-btn-reject" data-action="cancel-optout">' + escapeHtml(optOut.cancelLabel) + '</button>' +
+        '<button class="cky-btn cky-btn-save" data-action="save-optout">' + escapeHtml(content.preference.saveLabel) + '</button>' +
+        '</div></div>'
       );
     }
 
@@ -239,6 +441,7 @@
       var html = '';
 
       var overlay = (view === 'notice' && layout.noticeType === 'popup') ||
+        view === 'optout' ||
         (preferenceOpen && (!isPushdown() || layout.noticeType === 'popup'));
       if (overlay) html += '<div class="cky-overlay"></div>';
 
@@ -247,16 +450,20 @@
       if (preferenceOpen && !isPushdown()) {
         html +=
           '<div class="cky-pref cky-pref-' + (layout.preferenceCenter === 'sidebar' ? 'sidebar' : 'center') +
-          '" role="dialog" aria-label="Consent preferences">' +
-          '<div class="cky-pref-head"><p class="cky-title">Customise Consent Preferences</p>' +
-          '<button class="cky-close" data-action="close-preferences" aria-label="Close">&times;</button></div>' +
-          '<div class="cky-pref-body">' + categoryList() + '</div>' +
-          preferenceFooter +
+          '" role="dialog" aria-label="' + escapeHtml(content.preference.title) + '">' +
+          '<div class="cky-pref-head"><p class="cky-title">' + escapeHtml(content.preference.title) + '</p>' +
+          closeButton('close-preferences', 'Close') + '</div>' +
+          '<div class="cky-pref-body">' + overview() + categoryList() + '</div>' +
+          preferenceFooter() +
           '</div>';
       }
 
-      if (view === 'revisit') {
-        html += '<button class="cky-revisit" data-action="revisit" aria-label="Consent preferences" title="Consent preferences">' + COOKIE_ICON + '</button>';
+      if (view === 'optout') html += optOutHtml();
+
+      if (view === 'revisit' && content.revisit.enabled) {
+        var hoverText = escapeHtml(content.revisit.hoverText);
+        html += '<button class="cky-revisit cky-revisit-' + (content.revisit.position === 'right' ? 'right' : 'left') +
+          '" data-action="revisit" aria-label="' + hoverText + '" data-tooltip="' + hoverText + '">' + COOKIE_ICON + '</button>';
       }
 
       root.innerHTML = html;
@@ -265,40 +472,101 @@
     render();
 
     function finish() {
-      setCookie(COOKIE_NAME, JSON.stringify({ v: 1, choices: choices, ts: Date.now() }), COOKIE_DAYS);
+      setCookie(COOKIE_NAME, JSON.stringify({ v: 1, choices: choices, ts: Date.now() }), expiryDays);
+      if (general.reloadOnConsent) {
+        window.location.reload();
+        return;
+      }
       openedFromRevisit = false;
       view = 'revisit';
       render();
     }
+
+    function openPreferences(fromRevisit) {
+      openedFromRevisit = fromRevisit;
+      view = mode === 'us' ? 'optout' : 'preferences';
+      render();
+    }
+
+    // Lets the site owner put their own "Cookie settings" link anywhere.
+    document.addEventListener('click', function (event) {
+      if (!event.target.closest || !event.target.closest('[data-cky-revisit]')) return;
+      event.preventDefault();
+      if (view === 'revisit') openPreferences(true);
+    });
 
     root.addEventListener('click', function (event) {
       var target = event.target.closest('[data-action]');
       if (!target) return;
       var action = target.getAttribute('data-action');
 
-      if (action === 'revisit') {
-        openedFromRevisit = true;
-        view = 'preferences';
-        render();
-        return;
-      }
+      switch (action) {
+        case 'revisit':
+          openPreferences(true);
+          return;
 
-      if (action === 'toggle-preferences' || action === 'close-preferences') {
-        syncChoices();
-        if (action === 'close-preferences') view = openedFromRevisit ? 'revisit' : 'notice';
-        else view = view === 'preferences' ? 'notice' : 'preferences';
-        render();
-        return;
-      }
+        case 'toggle-preferences':
+        case 'close-preferences':
+          syncChoices();
+          if (action === 'close-preferences') view = openedFromRevisit ? 'revisit' : 'notice';
+          else view = view === 'preferences' ? 'notice' : 'preferences';
+          render();
+          return;
 
-      if (action === 'accept-all' || action === 'reject-all') {
-        categories.forEach(function (category) {
-          choices[category.key] = action === 'accept-all' || category.key === 'necessary';
-        });
-      } else if (action === 'save') {
-        syncChoices();
+        case 'toggle-overview':
+          syncChoices();
+          overviewExpanded = !overviewExpanded;
+          render();
+          return;
+
+        case 'toggle-category':
+          syncChoices();
+          var key = target.getAttribute('data-category');
+          expandedCategories[key] = !expandedCategories[key];
+          render();
+          return;
+
+        case 'open-optout':
+          openPreferences(false);
+          return;
+
+        case 'cancel-optout':
+          view = openedFromRevisit ? 'revisit' : 'notice';
+          render();
+          return;
+
+        case 'save-optout':
+          var optOut = root.querySelector('input[data-optout]').checked;
+          categories.forEach(function (category) {
+            choices[category.key] = category.key === 'necessary' || !optOut;
+          });
+          finish();
+          return;
+
+        case 'close-notice':
+          // GDPR: closing without choosing means no consent (only necessary).
+          // US: closing keeps the opt-out defaults (everything allowed).
+          if (mode === 'gdpr') {
+            categories.forEach(function (category) {
+              choices[category.key] = category.key === 'necessary';
+            });
+          }
+          finish();
+          return;
+
+        case 'accept-all':
+        case 'reject-all':
+          categories.forEach(function (category) {
+            choices[category.key] = action === 'accept-all' || category.key === 'necessary';
+          });
+          finish();
+          return;
+
+        case 'save':
+          syncChoices();
+          finish();
+          return;
       }
-      finish();
     });
   }
 
@@ -312,9 +580,9 @@
       if (!res.ok) throw new Error('failed to load categories (' + res.status + ')');
       return res.json();
     }).then(function (body) {
-      var categories = body.data && body.data.categories;
-      if (!categories || !categories.length) throw new Error('no categories for this site id');
-      return { categories: categories, layout: body.data.layout, colors: body.data.colors };
+      var data = body.data || {};
+      if (!data.categories || !data.categories.length) throw new Error('no categories for this site id');
+      return { categories: data.categories, layout: data.layout, colors: data.colors, content: data.content, general: data.general };
     });
   }
 
@@ -323,7 +591,7 @@
       if (!res.ok) throw new Error('failed to load config.json (' + res.status + ')');
       return res.json();
     }).then(function (config) {
-      return { categories: config.categories, layout: config.layout, colors: config.colors };
+      return { categories: config.categories, layout: config.layout, colors: config.colors, content: config.content, general: config.general };
     });
   }
 

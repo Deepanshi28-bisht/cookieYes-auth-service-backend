@@ -1,12 +1,13 @@
 const BannerSettings = require('../models/bannerSettings.model');
 const asyncHandler = require('../utils/asyncHandler');
 const { LIGHT } = require('../data/colorThemes');
+const { CONTENT_FIELDS } = require('../data/bannerContent');
 
 const { getSettingsForUser } = BannerSettings;
 
 const UPSERT = { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true };
 
-// GET /api/banner-settings — layout and colours together, for the dashboard.
+// GET /api/banner-settings — layout, colours, content and general together, for the dashboard.
 const getSettings = asyncHandler(async (req, res) => {
   const settings = await getSettingsForUser(req.user._id);
   res.status(200).json({ success: true, data: settings });
@@ -48,4 +49,35 @@ const updateColors = asyncHandler(async (req, res) => {
   res.status(200).json({ success: true, data: { colors: saved.colors } });
 });
 
-module.exports = { getSettings, getLayout, updateLayout, updateColors };
+// PUT /api/banner-settings/content — "Publish changes" in the Content tab.
+const updateContent = asyncHandler(async (req, res) => {
+  // Copy only the known fields (already trimmed by the validator).
+  const content = {};
+  Object.entries(CONTENT_FIELDS).forEach(([section, fields]) => {
+    content[section] = {};
+    Object.keys(fields).forEach((key) => {
+      content[section][key] = req.body[section][key];
+    });
+  });
+
+  await BannerSettings.findOneAndUpdate({ user: req.user._id }, { content }, UPSERT);
+
+  const saved = await getSettingsForUser(req.user._id);
+  res.status(200).json({ success: true, data: { content: saved.content } });
+});
+
+// PUT /api/banner-settings/general — "Publish changes" in the General tab.
+const updateGeneral = asyncHandler(async (req, res) => {
+  const { consentTemplate, consentExpiryDays, reloadOnConsent } = req.body;
+
+  await BannerSettings.findOneAndUpdate(
+    { user: req.user._id },
+    { general: { consentTemplate, consentExpiryDays, reloadOnConsent } },
+    UPSERT
+  );
+
+  const saved = await getSettingsForUser(req.user._id);
+  res.status(200).json({ success: true, data: { general: saved.general } });
+});
+
+module.exports = { getSettings, getLayout, updateLayout, updateColors, updateContent, updateGeneral };

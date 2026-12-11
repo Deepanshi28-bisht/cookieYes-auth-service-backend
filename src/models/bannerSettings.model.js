@@ -1,5 +1,13 @@
 const mongoose = require('mongoose');
 const { LIGHT, THEMES } = require('../data/colorThemes');
+const {
+  CONTENT_FIELDS,
+  DEFAULT_CONTENT,
+  CONSENT_TEMPLATES,
+  DEFAULT_GENERAL,
+  MIN_EXPIRY_DAYS,
+  MAX_EXPIRY_DAYS,
+} = require('../data/bannerContent');
 
 // Allowed values, shared with the validator so the two can't drift apart.
 const NOTICE_TYPES = ['box', 'banner', 'popup'];
@@ -36,6 +44,27 @@ const colorSections = Object.fromEntries(
 
 const DEFAULT_COLORS = { theme: 'light', ...LIGHT };
 
+// Same idea for the Content tab: one schema path per field in CONTENT_FIELDS.
+function contentPath(field) {
+  switch (field.kind) {
+    case 'bool':
+      return { type: Boolean, default: field.default };
+    case 'enum':
+      return { type: String, enum: field.values, default: field.default };
+    case 'url':
+      return { type: String, trim: true, maxlength: 2000, default: field.default };
+    default:
+      return { type: String, trim: true, maxlength: field.max, default: field.default };
+  }
+}
+
+const contentSections = Object.fromEntries(
+  Object.entries(CONTENT_FIELDS).map(([section, fields]) => [
+    section,
+    Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, contentPath(field)])),
+  ])
+);
+
 // One document per user: how their consent banner is laid out on the page.
 const bannerSettingsSchema = new mongoose.Schema(
   {
@@ -63,13 +92,24 @@ const bannerSettingsSchema = new mongoose.Schema(
       theme: { type: String, enum: THEMES, default: DEFAULT_COLORS.theme },
       ...colorSections,
     },
+    content: contentSections,
+    general: {
+      consentTemplate: { type: String, enum: CONSENT_TEMPLATES, default: DEFAULT_GENERAL.consentTemplate },
+      consentExpiryDays: {
+        type: Number,
+        min: MIN_EXPIRY_DAYS,
+        max: MAX_EXPIRY_DAYS,
+        default: DEFAULT_GENERAL.consentExpiryDays,
+      },
+      reloadOnConsent: { type: Boolean, default: DEFAULT_GENERAL.reloadOnConsent },
+    },
   },
   { timestamps: true }
 );
 
 const BannerSettings = mongoose.model('BannerSettings', bannerSettingsSchema);
 
-// Returns the user's layout and colours as plain objects, falling back to
+// Returns the user's layout, colours, content and general settings as plain objects, falling back to
 // the defaults for anything they've never published (no document is
 // created just for reading).
 async function getSettingsForUser(userId) {
@@ -81,7 +121,18 @@ async function getSettingsForUser(userId) {
     colors[section] = { ...LIGHT[section], ...savedColors[section] };
   });
 
-  return { layout: { ...DEFAULT_LAYOUT, ...settings.layout }, colors };
+  const savedContent = settings.content || {};
+  const content = {};
+  Object.keys(DEFAULT_CONTENT).forEach((section) => {
+    content[section] = { ...DEFAULT_CONTENT[section], ...savedContent[section] };
+  });
+
+  return {
+    layout: { ...DEFAULT_LAYOUT, ...settings.layout },
+    colors,
+    content,
+    general: { ...DEFAULT_GENERAL, ...settings.general },
+  };
 }
 
 module.exports = BannerSettings;
