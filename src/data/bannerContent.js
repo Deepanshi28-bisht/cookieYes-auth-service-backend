@@ -76,11 +76,17 @@ const CONTENT_FIELDS = {
 };
 
 const CONSENT_TEMPLATES = ['gdpr', 'us', 'gdpr_us'];
+// Who sees the banner: everyone, only US visitors, or only visitors from
+// geoCountries. Worked out from the visitor's time zone in banner.js.
+const GEO_TARGETS = ['worldwide', 'us', 'countries'];
 const MIN_EXPIRY_DAYS = 1;
 const MAX_EXPIRY_DAYS = 3650;
 
 const DEFAULT_GENERAL = {
   consentTemplate: 'gdpr',
+  geoTarget: 'worldwide',
+  geoCountries: [],
+  showBanner: true,
   consentExpiryDays: 365,
   reloadOnConsent: false,
 };
@@ -96,6 +102,7 @@ module.exports = {
   CONTENT_FIELDS,
   DEFAULT_CONTENT,
   CONSENT_TEMPLATES,
+  GEO_TARGETS,
   DEFAULT_GENERAL,
   MIN_EXPIRY_DAYS,
   MAX_EXPIRY_DAYS,

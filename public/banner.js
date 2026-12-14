@@ -7,10 +7,14 @@
 // Optional attributes:
 //   data-region="us" | "eu" — with the "GDPR & US State Laws" template,
 //     force which banner is shown instead of guessing from the time zone.
+//   data-country="DE" — treat the visitor as being in this country (ISO
+//     code) for the geo-target and US checks, instead of the time zone.
 //
 // Any element on the page with a data-cky-revisit attribute reopens the
 // consent preferences when clicked (useful when the floating revisit
-// button is turned off).
+// button is turned off). So does calling revisitCkyConsent(), which is what
+// the General tab's "Do Not Sell" footer link does:
+//   <a href="javascript:void(0)" onclick="revisitCkyConsent()">Do Not Sell or Share My Personal Information</a>
 (function () {
   'use strict';
 
@@ -20,6 +24,7 @@
   var siteId = currentScript && currentScript.getAttribute('data-site-id');
   var apiBase = currentScript.getAttribute('data-api') || new URL(currentScript.src).origin;
   var regionOverride = (currentScript.getAttribute('data-region') || '').toLowerCase();
+  var countryOverride = (currentScript.getAttribute('data-country') || '').toUpperCase();
   // Same folder as banner.js unless overridden — this is the existing
   // bundled copy, used whenever the site id isn't set up yet.
   var configUrl = currentScript.getAttribute('data-config') || new URL('config.json', currentScript.src).href;
@@ -84,6 +89,10 @@
   // whether the page reloads once the visitor chooses.
   var DEFAULT_GENERAL = {
     consentTemplate: 'gdpr', // 'gdpr' (opt-in) | 'us' (opt-out) | 'gdpr_us' (by visitor region)
+    geoTarget: 'worldwide', // 'worldwide' | 'us' | 'countries' — who sees the banner at all
+    geoCountries: [], // ISO codes, with geoTarget 'countries'
+    geoTimeZones: [], // their time zones, filled in by the API
+    showBanner: true,
     consentExpiryDays: 365,
     reloadOnConsent: false,
   };
@@ -93,17 +102,37 @@
 
   // With "GDPR & US State Laws" there's no IP lookup here, so the visitor's
   // time zone decides: US zones get the opt-out banner, everyone else GDPR.
-  var US_TIME_ZONE = /^(America\/(New_York|Detroit|Chicago|Denver|Phoenix|Los_Angeles|Anchorage|Juneau|Sitka|Metlakatla|Yakutat|Nome|Adak|Boise|Menominee|Indiana\/[A-Za-z_]+|Kentucky\/[A-Za-z_]+|North_Dakota\/[A-Za-z_]+)|Pacific\/Honolulu|US\/[A-Za-z_-]+)$/;
+  var US_TIME_ZONE = /^(America\/(New_York|Detroit|Chicago|Denver|Phoenix|Los_Angeles|Anchorage|Juneau|Sitka|Metlakatla|Yakutat|Nome|Adak|Boise|Menominee|Indiana\/[A-Za-z_]+|Kentucky\/[A-Za-z_]+|North_Dakota\/[A-Za-z_]+|Indianapolis|Louisville)|Pacific\/Honolulu|US\/[A-Za-z_-]+)$/;
+
+  function visitorTimeZone() {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    } catch (e) {
+      return '';
+    }
+  }
 
   function isUsVisitor() {
     if (regionOverride === 'us') return true;
     if (regionOverride === 'eu') return false;
-    try {
-      return US_TIME_ZONE.test(Intl.DateTimeFormat().resolvedOptions().timeZone || '');
-    } catch (e) {
-      return false;
-    }
+    if (countryOverride) return countryOverride === 'US';
+    return US_TIME_ZONE.test(visitorTimeZone());
   }
+
+  // General tab's geo-target: does this visitor get a banner at all?
+  // Unknown time zones (e.g. plain "UTC") count as outside a US or country target.
+  function isInGeoTarget(general) {
+    if (general.geoTarget === 'us') return isUsVisitor();
+    if (general.geoTarget === 'countries') {
+      if (countryOverride) return (general.geoCountries || []).indexOf(countryOverride) !== -1;
+      return (general.geoTimeZones || []).indexOf(visitorTimeZone()) !== -1;
+    }
+    return true;
+  }
+
+  // Footer links may call this before the banner has loaded (or when it's
+  // hidden for this visitor); it's replaced once the banner is on the page.
+  window.revisitCkyConsent = function () {};
 
   // Colours come from the dashboard's Colours tab as
   // { notice: { acceptBackground: '#..' }, preference: {...}, revisit: {...} }
@@ -240,6 +269,8 @@
     var layout = Object.assign({}, DEFAULT_LAYOUT, result.layout || {});
     var content = mergeContent(result.content);
     var general = Object.assign({}, DEFAULT_GENERAL, result.general || {});
+    // "Show banner" off, or this visitor is outside the geo-target: no banner, no revisit button.
+    if (general.showBanner === false || !isInGeoTarget(general)) return;
     var expiryDays = Number(general.consentExpiryDays) > 0 ? Number(general.consentExpiryDays) : DEFAULT_GENERAL.consentExpiryDays;
     var savedChoices = readSavedChoices();
 
@@ -488,11 +519,20 @@
       render();
     }
 
+    // Opens the preference centre (GDPR) or the opt-out dialog (US) from the
+    // site's own link — e.g. the "Do Not Sell" footer link — whether or not
+    // the visitor has chosen yet.
+    function revisit() {
+      if (view === 'revisit') openPreferences(true);
+      else if (view === 'notice') openPreferences(false);
+    }
+    window.revisitCkyConsent = revisit;
+
     // Lets the site owner put their own "Cookie settings" link anywhere.
     document.addEventListener('click', function (event) {
       if (!event.target.closest || !event.target.closest('[data-cky-revisit]')) return;
       event.preventDefault();
-      if (view === 'revisit') openPreferences(true);
+      revisit();
     });
 
     root.addEventListener('click', function (event) {

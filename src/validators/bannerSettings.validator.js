@@ -9,9 +9,11 @@ const { LIGHT, THEMES } = require('../data/colorThemes');
 const {
   CONTENT_FIELDS,
   CONSENT_TEMPLATES,
+  GEO_TARGETS,
   MIN_EXPIRY_DAYS,
   MAX_EXPIRY_DAYS,
 } = require('../data/bannerContent');
+const { COUNTRY_CODES } = require('../data/countryTimeZones');
 
 // Absolute http(s) URLs only — the banner puts this in an href, so
 // javascript: and friends must never get through.
@@ -95,6 +97,21 @@ const updateGeneralValidator = [
   body('consentTemplate')
     .isIn(CONSENT_TEMPLATES)
     .withMessage(`Consent template must be one of: ${CONSENT_TEMPLATES.join(', ')}`),
+  body('geoTarget')
+    .isIn(GEO_TARGETS)
+    .withMessage(`Geo-target must be one of: ${GEO_TARGETS.join(', ')}`),
+  body('geoCountries')
+    .isArray({ max: COUNTRY_CODES.length })
+    .withMessage('geoCountries must be a list of country codes')
+    .bail()
+    .custom((codes, { req }) => {
+      if (req.body.geoTarget === 'countries' && codes.length === 0) {
+        throw new Error('Select at least one country for the geo-targeted banner');
+      }
+      return true;
+    }),
+  body('geoCountries.*').isIn(COUNTRY_CODES).withMessage('Unknown country code'),
+  body('showBanner').isBoolean({ strict: true }).withMessage('showBanner must be true or false'),
   body('consentExpiryDays')
     .isInt({ min: MIN_EXPIRY_DAYS, max: MAX_EXPIRY_DAYS })
     .withMessage(`Consent expiry must be a whole number of days between ${MIN_EXPIRY_DAYS} and ${MAX_EXPIRY_DAYS}`)

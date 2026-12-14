@@ -4,10 +4,12 @@ const {
   CONTENT_FIELDS,
   DEFAULT_CONTENT,
   CONSENT_TEMPLATES,
+  GEO_TARGETS,
   DEFAULT_GENERAL,
   MIN_EXPIRY_DAYS,
   MAX_EXPIRY_DAYS,
 } = require('../data/bannerContent');
+const { COUNTRY_CODES } = require('../data/countryTimeZones');
 
 // Allowed values, shared with the validator so the two can't drift apart.
 const NOTICE_TYPES = ['box', 'banner', 'popup'];
@@ -95,6 +97,9 @@ const bannerSettingsSchema = new mongoose.Schema(
     content: contentSections,
     general: {
       consentTemplate: { type: String, enum: CONSENT_TEMPLATES, default: DEFAULT_GENERAL.consentTemplate },
+      geoTarget: { type: String, enum: GEO_TARGETS, default: DEFAULT_GENERAL.geoTarget },
+      geoCountries: { type: [{ type: String, enum: COUNTRY_CODES }], default: undefined },
+      showBanner: { type: Boolean, default: DEFAULT_GENERAL.showBanner },
       consentExpiryDays: {
         type: Number,
         min: MIN_EXPIRY_DAYS,
@@ -131,7 +136,11 @@ async function getSettingsForUser(userId) {
     layout: { ...DEFAULT_LAYOUT, ...settings.layout },
     colors,
     content,
-    general: { ...DEFAULT_GENERAL, ...settings.general },
+    general: {
+      ...DEFAULT_GENERAL,
+      ...settings.general,
+      geoCountries: (settings.general && settings.general.geoCountries) || [],
+    },
   };
 }
 

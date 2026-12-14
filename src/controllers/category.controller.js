@@ -5,6 +5,7 @@ const { getSettingsForUser } = require('../models/bannerSettings.model');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const defaultCategories = require('../data/defaultCategories');
+const { timeZonesForCountries } = require('../data/countryTimeZones');
 
 // GET /api/categories
 const getCategories = asyncHandler(async (req, res) => {
@@ -78,10 +79,16 @@ const getPublicCategories = asyncHandler(async (req, res) => {
   }));
 
   const { layout, colors, content, general } = await getSettingsForUser(user._id);
+  // The banner matches the visitor's time zone against this list, so it
+  // doesn't need to ship the whole country table itself.
+  const publicGeneral = {
+    ...general,
+    geoTimeZones: general.geoTarget === 'countries' ? timeZonesForCountries(general.geoCountries) : [],
+  };
 
   res.status(200).json({
     success: true,
-    data: { categories: publicCategories, layout, colors, content, general },
+    data: { categories: publicCategories, layout, colors, content, general: publicGeneral },
   });
 });
 

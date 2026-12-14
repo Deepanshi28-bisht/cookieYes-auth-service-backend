@@ -68,11 +68,13 @@ const updateContent = asyncHandler(async (req, res) => {
 
 // PUT /api/banner-settings/general — "Publish changes" in the General tab.
 const updateGeneral = asyncHandler(async (req, res) => {
-  const { consentTemplate, consentExpiryDays, reloadOnConsent } = req.body;
+  const { consentTemplate, geoTarget, showBanner, consentExpiryDays, reloadOnConsent } = req.body;
+  // Kept even when geoTarget isn't 'countries', so switching back restores the list.
+  const geoCountries = [...new Set(req.body.geoCountries)];
 
   await BannerSettings.findOneAndUpdate(
     { user: req.user._id },
-    { general: { consentTemplate, consentExpiryDays, reloadOnConsent } },
+    { general: { consentTemplate, geoTarget, geoCountries, showBanner, consentExpiryDays, reloadOnConsent } },
     UPSERT
   );
 
