@@ -2,9 +2,9 @@ const mongoose = require('mongoose');
 
 const categorySchema = new mongoose.Schema(
   {
-    user: {
+    site: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'User',
+      ref: 'Site',
       required: true,
     },
     key: {
@@ -29,7 +29,7 @@ const categorySchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Each user has at most one category per key (one "Necessary", one "Functional", etc.)
-categorySchema.index({ user: 1, key: 1 }, { unique: true });
+// Each site has at most one category per key (one "Necessary", one "Functional", etc.)
+categorySchema.index({ site: 1, key: 1 }, { unique: true });
 
 module.exports = mongoose.model('Category', categorySchema);

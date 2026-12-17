@@ -2,10 +2,11 @@ const mongoose = require('mongoose');
 
 const cookieSchema = new mongoose.Schema(
   {
-    user: {
+    site: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'User',
+      ref: 'Site',
       required: true,
+      index: true,
     },
     category: {
       type: mongoose.Schema.Types.ObjectId,

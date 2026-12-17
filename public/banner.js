@@ -1,6 +1,7 @@
 // Embeddable consent banner. Independent of the CookieYes Auth Service's
-// own dashboard/session — it only ever reads the public categories API
-// and writes its own first-party cookie in the visitor's browser.
+// own dashboard/session — it only talks to the public API (reads the site's
+// banner settings, and records each consent choice for the site's Consent
+// Log) and writes its own first-party cookie in the visitor's browser.
 //
 // Usage: <script src="https://your-api.example.com/banner.js" data-site-id="..."></script>
 //
@@ -223,18 +224,27 @@
     '.cky-optout-check input{width:18px;height:18px;margin:0;accent-color:var(--cky-preference-toggle-on,#1863dc);}' +
     '.cky-pref-foot{display:flex;gap:10px;padding:14px 22px;border-top:1px solid var(--cky-preference-border,#eee);}' +
     '.cky-pushdown .cky-pref-foot{padding:12px 0 4px;}' +
-    '.cky-revisit{position:fixed;bottom:20px;z-index:2147483644;width:48px;height:48px;border-radius:50%;border:0;cursor:pointer;display:flex;align-items:center;justify-content:center;background:var(--cky-revisit-background,#0056a7);color:var(--cky-revisit-icon,#fff);box-shadow:0 2px 8px rgba(0,0,0,.25);}' +
+    // Customer websites often style every <button> (padding, margins, fonts,
+    // fixed widths). Each of those is pinned here, or the page's own rule
+    // fills it in — e.g. button{padding:12px 24px} squeezes the icon to 0px.
+    '.cky-revisit{position:fixed;bottom:20px;z-index:2147483644;box-sizing:border-box;width:48px;height:48px;min-width:0;min-height:0;max-width:none;margin:0;padding:0;border:0;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;font-size:0;text-transform:none;letter-spacing:normal;background:var(--cky-revisit-background,#0056a7);color:var(--cky-revisit-icon,#fff);box-shadow:0 3px 10px rgba(0,0,0,.25);transition:transform .15s ease,box-shadow .15s ease;}' +
+    '.cky-revisit:hover{transform:scale(1.06);box-shadow:0 5px 14px rgba(0,0,0,.3);}' +
+    '.cky-revisit:focus-visible{outline:2px solid var(--cky-revisit-background,#0056a7);outline-offset:3px;}' +
+    '.cky-revisit .cky-revisit-icon{display:block;flex:none;width:28px;height:28px;margin:0;fill:currentColor;}' +
     '.cky-revisit-left{left:20px;}' +
     '.cky-revisit-right{right:20px;}' +
-    '.cky-revisit::after{content:attr(data-tooltip);position:absolute;bottom:50%;transform:translateY(50%);white-space:nowrap;background:#4e4b66;color:#fff;font-size:12px;padding:4px 8px;border-radius:4px;opacity:0;pointer-events:none;transition:opacity .15s;}' +
+    '.cky-revisit::after{content:attr(data-tooltip);position:absolute;bottom:50%;transform:translateY(50%);white-space:nowrap;background:#4e4b66;color:#fff;font:500 12px/1.4 system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif;letter-spacing:normal;text-transform:none;padding:5px 9px;border-radius:4px;opacity:0;pointer-events:none;transition:opacity .15s;}' +
     '.cky-revisit-left::after{left:calc(100% + 10px);}' +
     '.cky-revisit-right::after{right:calc(100% + 10px);}' +
     '.cky-revisit:hover::after,.cky-revisit:focus-visible::after{opacity:1;}' +
+    '@media (prefers-reduced-motion:reduce){.cky-revisit{transition:none;}.cky-revisit:hover{transform:none;}}' +
     '@media (max-width:640px){.cky-body,.cky-buttons,.cky-pref-foot{flex-direction:column;align-items:stretch;}' +
     '.cky-body{gap:12px;}.cky-box{left:16px!important;right:16px!important;bottom:16px;width:auto;}}';
 
+  // A cookie with a bite; the chips are holes (evenodd), so they show the
+  // button colour through the icon colour.
   var COOKIE_ICON =
-    '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5Zm-3.5 7a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm-7 1a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/></svg>';
+    '<svg class="cky-revisit-icon" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false" fill="currentColor" fill-rule="evenodd"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5Zm-3.5 5.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm6.5 6a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm-7 1.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm4-4a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/></svg>';
 
   // Everything shown comes from the site owner's dashboard — never trust it as HTML.
   function escapeHtml(value) {
@@ -246,13 +256,31 @@
       .replace(/'/g, '&#39;');
   }
 
-  function readSavedChoices() {
+  // The cky_consent cookie: { v: 1, id: consentId, choices: { key: bool }, ts }.
+  // Cookies from before the consent log have no id; one is made on the next choice.
+  function readSavedConsent() {
     try {
-      var saved = JSON.parse(getCookie(COOKIE_NAME));
-      return saved && saved.choices;
+      return JSON.parse(getCookie(COOKIE_NAME)) || null;
     } catch (e) {
       return null;
     }
+  }
+
+  function readSavedChoices() {
+    var saved = readSavedConsent();
+    return saved && saved.choices;
+  }
+
+  // Random id for this visitor's consent, shown in the site's Consent Log.
+  // Not linked to who they are — it only lets their later changes be grouped.
+  function newConsentId() {
+    var c = window.crypto;
+    if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+    if (c && typeof c.getRandomValues === 'function') {
+      var bytes = c.getRandomValues(new Uint8Array(16));
+      return Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    }
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
   }
 
   // Fills any section/field the server (or config.json) left out with the default.
@@ -273,6 +301,8 @@
     if (general.showBanner === false || !isInGeoTarget(general)) return;
     var expiryDays = Number(general.consentExpiryDays) > 0 ? Number(general.consentExpiryDays) : DEFAULT_GENERAL.consentExpiryDays;
     var savedChoices = readSavedChoices();
+    var savedConsent = readSavedConsent();
+    var consentId = (savedConsent && savedConsent.id) || null;
 
     // 'gdpr': opt-in — nothing but "necessary" until the visitor agrees.
     // 'us':   opt-out — everything on until the visitor says "Do Not Sell".
@@ -502,8 +532,39 @@
 
     render();
 
-    function finish() {
-      setCookie(COOKIE_NAME, JSON.stringify({ v: 1, choices: choices, ts: Date.now() }), expiryDays);
+    // Records the choice in the site's Consent Log. keepalive lets the request
+    // finish even when "reload on consent" reloads the page straight after.
+    // Only for settings loaded from the API — the config.json fallback has
+    // no site to log against. A failed request never affects the banner.
+    function logConsent(action) {
+      if (result.source !== 'remote') return;
+      try {
+        fetch(apiBase + '/api/public/consent/' + encodeURIComponent(siteId), {
+          method: 'POST',
+          // text/plain keeps this a "simple" cross-origin request: no CORS
+          // preflight round trip, which keepalive requests can't always make.
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          keepalive: true,
+          body: JSON.stringify({
+            consentId: consentId,
+            action: action,
+            mode: mode,
+            choices: choices,
+            pageUrl: window.location.href,
+          }),
+        }).catch(function (err) {
+          console.warn('[banner.js] could not record consent —', err.message);
+        });
+      } catch (e) {
+        // fetch missing or refused: consent still works, it just isn't logged.
+      }
+    }
+
+    // action: what the visitor clicked — 'accept-all' | 'reject-all' | 'save' | 'close' | 'optout'.
+    function finish(action) {
+      if (!consentId) consentId = newConsentId();
+      setCookie(COOKIE_NAME, JSON.stringify({ v: 1, id: consentId, choices: choices, ts: Date.now() }), expiryDays);
+      logConsent(action);
       if (general.reloadOnConsent) {
         window.location.reload();
         return;
@@ -580,7 +641,7 @@
           categories.forEach(function (category) {
             choices[category.key] = category.key === 'necessary' || !optOut;
           });
-          finish();
+          finish('optout');
           return;
 
         case 'close-notice':
@@ -591,7 +652,7 @@
               choices[category.key] = category.key === 'necessary';
             });
           }
-          finish();
+          finish('close');
           return;
 
         case 'accept-all':
@@ -599,12 +660,12 @@
           categories.forEach(function (category) {
             choices[category.key] = action === 'accept-all' || category.key === 'necessary';
           });
-          finish();
+          finish(action);
           return;
 
         case 'save':
           syncChoices();
-          finish();
+          finish('save');
           return;
       }
     });
@@ -622,7 +683,7 @@
     }).then(function (body) {
       var data = body.data || {};
       if (!data.categories || !data.categories.length) throw new Error('no categories for this site id');
-      return { categories: data.categories, layout: data.layout, colors: data.colors, content: data.content, general: data.general };
+      return { source: 'remote', categories: data.categories, layout: data.layout, colors: data.colors, content: data.content, general: data.general };
     });
   }
 

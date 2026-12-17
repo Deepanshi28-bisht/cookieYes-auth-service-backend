@@ -6,7 +6,6 @@ function formatUser(user) {
     id: user._id,
     name: user.name,
     email: user.email,
-    publicId: user.publicId,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };

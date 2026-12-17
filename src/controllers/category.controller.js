@@ -1,32 +1,47 @@
 const Category = require('../models/category.model');
 const Cookie = require('../models/cookie.model');
-const User = require('../models/user.model');
-const { getSettingsForUser } = require('../models/bannerSettings.model');
+const { getSettingsForSite } = require('../models/bannerSettings.model');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
+const findPublicSite = require('../utils/findPublicSite');
 const defaultCategories = require('../data/defaultCategories');
 const { timeZonesForCountries } = require('../data/countryTimeZones');
 
-// GET /api/categories
-const getCategories = asyncHandler(async (req, res) => {
-  let categories = await Category.find({ user: req.user._id }).sort('order');
+// A site's categories, seeding the defaults the first time anyone asks
+// (the dashboard or the banner, whichever comes first).
+async function findOrSeedCategories(siteId, { lean = false } = {}) {
+  const query = Category.find({ site: siteId }).sort('order');
+  let categories = lean ? await query.select('key label description order').lean() : await query;
 
-  // First time this user asks for their categories — give them the defaults.
   if (categories.length === 0) {
-    const seeded = defaultCategories.map((category) => ({ ...category, user: req.user._id }));
-    categories = await Category.insertMany(seeded);
+    const seeded = defaultCategories.map((category) => ({ ...category, site: siteId }));
+    try {
+      categories = await Category.insertMany(seeded);
+    } catch (err) {
+      // The dashboard and the banner can both seed at the same moment; the
+      // { site, key } unique index lets only one win. Read what it wrote.
+      if (err.code !== 11000) throw err;
+      categories = await Category.find({ site: siteId }).sort('order');
+    }
+    if (lean) categories = categories.map((category) => category.toObject());
   }
 
+  return categories;
+}
+
+// GET /api/sites/:siteId/categories
+const getCategories = asyncHandler(async (req, res) => {
+  const categories = await findOrSeedCategories(req.site._id);
   res.status(200).json({ success: true, data: { categories } });
 });
 
-// POST /api/categories/:id
+// POST /api/sites/:siteId/categories/:id
 const updateCategory = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const { name : label, description } = req.body;
+  const { name: label, description } = req.body;
 
   const category = await Category.findOneAndUpdate(
-    { _id: id, user: req.user._id }, // ownership check baked into the query
+    { _id: id, site: req.site._id }, // ownership check baked into the query
     { label, description },
     { new: true, runValidators: true }
   );
@@ -44,21 +59,11 @@ const updateCategory = asyncHandler(async (req, res) => {
 // cookies, for the preference centre's cookie list), plus the published
 // layout, colours, content (banner text) and general settings.
 const getPublicCategories = asyncHandler(async (req, res) => {
-  const { publicId } = req.params;
+  const site = await findPublicSite(req);
 
-  const user = await User.findOne({ publicId }).select('_id');
-  if (!user) {
-    throw new ApiError(404, 'Unknown site id');
-  }
+  const categories = await findOrSeedCategories(site._id, { lean: true });
 
-  let categories = await Category.find({ user: user._id }).sort('order').select('key label description order').lean();
-
-  if (categories.length === 0) {
-    const seeded = defaultCategories.map((category) => ({ ...category, user: user._id }));
-    categories = (await Category.insertMany(seeded)).map((category) => category.toObject());
-  }
-
-  const cookies = await Cookie.find({ user: user._id })
+  const cookies = await Cookie.find({ site: site._id })
     .sort('createdAt')
     .select('category cookieId duration description -_id')
     .lean();
@@ -78,7 +83,7 @@ const getPublicCategories = asyncHandler(async (req, res) => {
       })),
   }));
 
-  const { layout, colors, content, general } = await getSettingsForUser(user._id);
+  const { layout, colors, content, general } = await getSettingsForSite(site._id);
   // The banner matches the visitor's time zone against this list, so it
   // doesn't need to ship the whole country table itself.
   const publicGeneral = {

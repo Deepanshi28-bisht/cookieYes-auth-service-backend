@@ -67,12 +67,12 @@ const contentSections = Object.fromEntries(
   ])
 );
 
-// One document per user: how their consent banner is laid out on the page.
+// One document per site: how that site's consent banner is laid out on the page.
 const bannerSettingsSchema = new mongoose.Schema(
   {
-    user: {
+    site: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'User',
+      ref: 'Site',
       required: true,
       unique: true,
     },
@@ -114,11 +114,11 @@ const bannerSettingsSchema = new mongoose.Schema(
 
 const BannerSettings = mongoose.model('BannerSettings', bannerSettingsSchema);
 
-// Returns the user's layout, colours, content and general settings as plain objects, falling back to
-// the defaults for anything they've never published (no document is
+// Returns the site's layout, colours, content and general settings as plain objects, falling back to
+// the defaults for anything never published (no document is
 // created just for reading).
-async function getSettingsForUser(userId) {
-  const settings = (await BannerSettings.findOne({ user: userId }).lean()) || {};
+async function getSettingsForSite(siteId) {
+  const settings = (await BannerSettings.findOne({ site: siteId }).lean()) || {};
   const savedColors = settings.colors || {};
 
   const colors = { theme: savedColors.theme || DEFAULT_COLORS.theme };
@@ -145,7 +145,7 @@ async function getSettingsForUser(userId) {
 }
 
 module.exports = BannerSettings;
-module.exports.getSettingsForUser = getSettingsForUser;
+module.exports.getSettingsForSite = getSettingsForSite;
 module.exports.HEX_COLOR = HEX_COLOR;
 module.exports.DEFAULT_COLORS = DEFAULT_COLORS;
 module.exports.NOTICE_TYPES = NOTICE_TYPES;

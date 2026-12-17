@@ -58,6 +58,36 @@ server.js        # entry point
 | POST   | `/api/auth/forgot-password`         | No  | Sends a password reset email |
 | POST   | `/api/auth/reset-password/:token`   | No  | Sets a new password using the emailed token |
 
+### Sites (multi-site)
+
+One account can manage many websites. Every site has its own `publicId` (the `data-site-id` in the banner snippet) and its own categories, cookies and banner settings. All routes need a Bearer access token; a site that isn't yours answers `404`.
+
+| Method | Route | Description |
+|--------|-------|-------------|
+| GET    | `/api/sites` | List my sites |
+| POST   | `/api/sites` | Add a site: `{ url, name? }`. `409` if the domain is already added |
+| GET    | `/api/sites/:siteId` | One site |
+| PATCH  | `/api/sites/:siteId` | Any of `{ name, url, status: 'active' \| 'paused' }` |
+| DELETE | `/api/sites/:siteId` | Delete the site with its categories, cookies and settings |
+| GET    | `/api/sites/:siteId/categories` | The site's categories (defaults seeded on first read) |
+| POST   | `/api/sites/:siteId/categories/:id` | Rename / describe a category |
+| GET, POST | `/api/sites/:siteId/cookies` | List / add cookies |
+| GET, PUT | `/api/sites/:siteId/banner-settings[/layout\|/colors\|/content\|/general]` | Banner settings |
+| GET    | `/api/sites/:siteId/consent-logs` | Consent Log, newest first. Query: `page`, `limit` (≤ 100), `status` (`accepted` \| `rejected` \| `partial`), `from`, `to` (ISO dates), `search` (Consent ID prefix). Returns `logs`, `pagination` and `summary` counts |
+| GET    | `/api/sites/:siteId/consent-logs/export` | Same filters, as a CSV download (up to 50,000 rows) |
+| GET    | `/api/public/categories/:publicId` | **No auth.** What `banner.js` reads. In production, the request's `Origin` must be the site's domain or a subdomain of it |
+| POST   | `/api/public/consent/:publicId` | **No auth.** `banner.js` records a visitor's choice: `{ consentId, action, mode, choices: { key: bool }, pageUrl }`, sent as `text/plain` JSON. The server works out the status, anonymises the IP and drops the URL's query string. Rate-limited to 20/min per IP |
+
+### Migrating from single-site accounts
+
+Run once, after deploying this version and before anyone adds a second site:
+
+```bash
+npm run migrate:sites
+```
+
+It gives every existing user one site that keeps their old `publicId`, so snippets already on live websites keep working, moves their categories, cookies and settings onto it, and drops the old `user`-keyed indexes. Safe to run more than once.
+
 ### Auth model
 
 - **Access token**: short-lived JWT (15m default), returned in the JSON response body and sent by the client as `Authorization: Bearer <token>`.

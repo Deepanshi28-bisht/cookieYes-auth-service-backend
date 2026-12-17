@@ -4,13 +4,13 @@ const {
   getCategories,
   updateCategory,
 } = require("../controllers/category.controller");
-const requireAuth = require("../middlewares/auth.middleware");
 const validate = require("../middlewares/validate.middleware");
 const { updateCategoryValidator } = require("../validators/category.validator");
 
 const router = express.Router();
 
-router.use(requireAuth); // every route below needs a logged-in user
+// Mounted by site.routes.js under /api/sites/:siteId, after requireAuth and
+// loadSite — so req.user and req.site are always set here.
 
 router.get("/", getCategories);
 router.post("/:id", updateCategoryValidator, validate, updateCategory);

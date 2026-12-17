@@ -5,9 +5,14 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js"
+    "dev": "nodemon server.js",
+    "migrate:sites": "node scripts/migrate-to-sites.js"
   },
-  "keywords": ["auth", "jwt", "express"],
+  "keywords": [
+    "auth",
+    "jwt",
+    "express"
+  ],
   "author": "",
   "license": "ISC",
   "type": "commonjs",

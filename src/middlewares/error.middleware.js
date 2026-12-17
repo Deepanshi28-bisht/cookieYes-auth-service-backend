@@ -5,7 +5,17 @@ function notFound(req, res, next) {
 }
 
 // eslint-disable-next-line no-unused-vars
+// body-parser's errors for a bad request body: the client's mistake, not a bug.
+const BODY_ERRORS = {
+  'entity.parse.failed': 'Request body is not valid JSON',
+  'entity.too.large': 'Request body is too large',
+};
+
 function errorHandler(err, req, res, next) {
+  if (BODY_ERRORS[err.type]) {
+    return res.status(err.statusCode || 400).json({ success: false, message: BODY_ERRORS[err.type] });
+  }
+
   const statusCode = err.statusCode || 500;
   const message = err.isOperational ? err.message : 'Something went wrong';
 
