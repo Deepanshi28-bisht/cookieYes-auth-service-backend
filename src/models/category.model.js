@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { CATEGORY_LIMITS } = require('../data/fieldLimits');
 
 const categorySchema = new mongoose.Schema(
   {
@@ -15,11 +16,13 @@ const categorySchema = new mongoose.Schema(
       type: String,
       required: [true, 'Name is required'],
       trim: true,
+      maxlength: [CATEGORY_LIMITS.label, `Name must be at most ${CATEGORY_LIMITS.label} characters`],
     },
     description: {
       type: String,
       required: [true, 'Description is required'],
       trim: true,
+      maxlength: [CATEGORY_LIMITS.description, `Description must be at most ${CATEGORY_LIMITS.description} characters`],
     },
     order: {
       type: Number,

@@ -8,15 +8,27 @@ const { recordConsentValidator } = require('../validators/consent.validator');
 
 const router = express.Router();
 
-// A real visitor sends one consent per click; this only stops a script from
-// flooding a site's log. Per IP — behind a proxy, set Express's 'trust proxy'
-// so req.ip is the visitor and not the proxy.
-const consentLimiter = rateLimit({
+// Two limits on recording consent. Per visitor (IP + consent id): a real
+// visitor clicks a few times a minute at most, so a script replaying one
+// visitor is stopped early. Per IP: a much higher cap, because an office,
+// school or mobile carrier can put hundreds of real visitors behind one IP.
+// Both count after the body is parsed, so the consent id is known.
+// (Behind a proxy, Express's 'trust proxy' makes req.ip the visitor.)
+const TOO_MANY = { success: false, message: 'Too many consent requests, please try again later' };
+const perVisitorLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 20,
+  max: 10,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { success: false, message: 'Too many consent requests, please try again later' },
+  keyGenerator: (req) => `${req.ip}|${String((req.body && req.body.consentId) || '').slice(0, 64)}`,
+  message: TOO_MANY,
+});
+const perIpLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: TOO_MANY,
 });
 
 // No requireAuth here on purpose — these are called by the banner script from
@@ -29,8 +41,9 @@ router.get('/categories/:publicId', getPublicCategories);
 // either way.
 router.post(
   '/consent/:publicId',
-  consentLimiter,
   express.json({ limit: '10kb', type: ['application/json', 'text/plain'] }),
+  perIpLimiter,
+  perVisitorLimiter,
   recordConsentValidator,
   validate,
   recordConsent

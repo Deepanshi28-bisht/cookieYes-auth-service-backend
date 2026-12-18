@@ -1,8 +1,8 @@
 const express = require('express');
 
-const { getCookies, createCookie } = require('../controllers/cookie.controller');
+const { getCookies, createCookie, updateCookie, deleteCookie } = require('../controllers/cookie.controller');
 const validate = require('../middlewares/validate.middleware');
-const { createCookieValidator } = require('../validators/cookie.validator');
+const { createCookieValidator, updateCookieValidator, cookieIdValidator } = require('../validators/cookie.validator');
 
 const router = express.Router();
 
@@ -11,5 +11,7 @@ const router = express.Router();
 
 router.get('/', getCookies);
 router.post('/', createCookieValidator, validate, createCookie);
+router.patch('/:id', updateCookieValidator, validate, updateCookie);
+router.delete('/:id', cookieIdValidator, validate, deleteCookie);
 
 module.exports = router;

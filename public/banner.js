@@ -11,6 +11,25 @@
 //   data-country="DE" — treat the visitor as being in this country (ISO
 //     code) for the geo-target and US checks, instead of the time zone.
 //
+// Holding back scripts until the visitor consents:
+//   1. Tagged scripts (the reliable way): write a script as
+//        <script type="text/plain" data-cky-category="analytics" src="…"></script>
+//      (or inline). The browser ignores it; this file turns it back into a
+//      real script once that category is accepted.
+//   2. Script URL Patterns from the dashboard's Cookie List: a script whose
+//      src contains a pattern is held back until the pattern's category is
+//      accepted — scripts added later by other scripts (tag managers), and
+//      scripts further down the page. Patterns are remembered from the
+//      visitor's previous page view, so on their very first page view only
+//      tagged scripts are guaranteed to wait. Put this script first in <head>.
+//   On reject, cookies listed for the refused categories are deleted
+//   (a Cookie ID ending in * matches every cookie starting with it).
+//
+// Reading the choice from the site's own code:
+//   window.ckyConsent → { consentId, mode, categories: { analytics: true, … } }
+//   events on document: 'cookieyes_banner_load' (choice known on page load) and
+//   'cookieyes_consent_update' (visitor chose) — detail { accepted, rejected, consentId, mode, action }.
+//
 // Any element on the page with a data-cky-revisit attribute reopens the
 // consent preferences when clicked (useful when the floating revisit
 // button is turned off). So does calling revisitCkyConsent(), which is what
@@ -21,14 +40,25 @@
 
   var COOKIE_NAME = 'cky_consent';
 
-  var currentScript = document.currentScript;
-  var siteId = currentScript && currentScript.getAttribute('data-site-id');
-  var apiBase = currentScript.getAttribute('data-api') || new URL(currentScript.src).origin;
-  var regionOverride = (currentScript.getAttribute('data-region') || '').toLowerCase();
-  var countryOverride = (currentScript.getAttribute('data-country') || '').toUpperCase();
-  // Same folder as banner.js unless overridden — this is the existing
-  // bundled copy, used whenever the site id isn't set up yet.
-  var configUrl = currentScript.getAttribute('data-config') || new URL('config.json', currentScript.src).href;
+  // document.currentScript is null when this file is run in an unusual way
+  // (e.g. as a module, or eval'd by another script). Then fall back to the
+  // <script data-site-id> tag on the page; with neither there's nothing to do.
+  var currentScript = document.currentScript || document.querySelector('script[data-site-id]');
+  if (!currentScript || window.__ckyBannerLoaded) return; // no tag, or loaded twice
+  window.__ckyBannerLoaded = true;
+
+  var attr = function (name) {
+    return currentScript.getAttribute(name) || '';
+  };
+  var siteId = attr('data-site-id');
+  var apiBase;
+  try {
+    apiBase = attr('data-api') || new URL(currentScript.src, location.href).origin;
+  } catch (e) {
+    apiBase = location.origin;
+  }
+  var regionOverride = attr('data-region').toLowerCase();
+  var countryOverride = attr('data-country').toUpperCase();
 
   function getCookie(name) {
     var match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
@@ -40,7 +70,7 @@
     document.cookie = name + '=' + encodeURIComponent(value) + '; expires=' + expires + '; path=/; SameSite=Lax';
   }
 
-  // Used when the API doesn't send a layout (e.g. the config.json fallback).
+  // Used for anything the API doesn't send (e.g. an older server).
   var DEFAULT_LAYOUT = {
     noticeType: 'banner', // 'box' | 'banner' | 'popup'
     position: 'bottom', // banner: 'bottom' | 'top'; box: 'bottom-left' | 'bottom-right'; popup: 'center'
@@ -283,7 +313,7 @@
     return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
   }
 
-  // Fills any section/field the server (or config.json) left out with the default.
+  // Fills any section/field the server left out with the default.
   function mergeContent(content) {
     var merged = {};
     Object.keys(DEFAULT_CONTENT).forEach(function (section) {
@@ -292,13 +322,222 @@
     return merged;
   }
 
+  // --- Consent enforcement: holding scripts back, deleting cookies -----------
+
+  // What's allowed right now: { analytics: true, … }. "necessary" is always on.
+  var allowed = {};
+  var currentMode = 'gdpr';
+  var NATIVE_TYPES = ['', 'text/javascript', 'application/javascript', 'module'];
+
+  function isAllowed(category) {
+    return category === 'necessary' || allowed[category] === true;
+  }
+
+  // Script URL Patterns → category. Remembered per site in localStorage so the
+  // next page view can hold scripts back before the API has answered.
+  var RULES_KEY = 'cky_rules_' + siteId;
+  var blockRules = (function () {
+    try {
+      return JSON.parse(localStorage.getItem(RULES_KEY)) || [];
+    } catch (e) {
+      return [];
+    }
+  })();
+
+  function rulesFromCategories(categories) {
+    var rules = [];
+    categories.forEach(function (category) {
+      (category.cookies || []).forEach(function (cookie) {
+        var pattern = String(cookie.scriptUrlPattern || '').trim().toLowerCase();
+        if (pattern && category.key !== 'necessary') rules.push({ pattern: pattern, category: category.key });
+      });
+    });
+    return rules;
+  }
+
+  function saveRules(rules) {
+    blockRules = rules;
+    try {
+      localStorage.setItem(RULES_KEY, JSON.stringify(rules));
+    } catch (e) {
+      // Storage blocked: blocking by pattern still works on this page view.
+    }
+  }
+
+  function categoryForUrl(src) {
+    var url = String(src || '').toLowerCase();
+    for (var i = 0; i < blockRules.length; i++) {
+      if (url.indexOf(blockRules[i].pattern) !== -1) return blockRules[i].category;
+    }
+    return null;
+  }
+
+  // The category a not-yet-run <script> must wait for, or null to let it run.
+  function categoryToBlock(node) {
+    if (!node || node.nodeName !== 'SCRIPT' || node.__ckyAllowed) return null;
+    if (NATIVE_TYPES.indexOf((node.getAttribute('type') || '').toLowerCase()) === -1) return null; // text/plain, JSON…
+    var category = categoryForUrl(node.getAttribute('src') || node.src);
+    return category && !isAllowed(category) ? category : null;
+  }
+
+  // Makes a script inert in place: the browser doesn't run type="text/plain".
+  function holdBack(node, category) {
+    var type = node.getAttribute('type');
+    if (type) node.setAttribute('data-cky-type', type);
+    node.setAttribute('type', 'text/plain');
+    node.setAttribute('data-cky-category', category);
+  }
+
+  // Scripts inserted by other scripts (tag managers, chat widgets) run the
+  // moment they're inserted, so the check has to happen inside the insert call.
+  function guardInsertion(proto, name, nodeArgs) {
+    var original = proto && proto[name];
+    if (typeof original !== 'function') return;
+    proto[name] = function () {
+      for (var i = 0; i < arguments.length; i++) {
+        if (nodeArgs !== 'all' && i !== 0) break;
+        var category = categoryToBlock(arguments[i]);
+        if (category) holdBack(arguments[i], category);
+      }
+      return original.apply(this, arguments);
+    };
+  }
+  guardInsertion(Node.prototype, 'appendChild');
+  guardInsertion(Node.prototype, 'insertBefore');
+  guardInsertion(Node.prototype, 'replaceChild');
+  guardInsertion(Element.prototype, 'append', 'all');
+  guardInsertion(Element.prototype, 'prepend', 'all');
+
+  // Scripts written in the page's HTML below this one: the parser hands each
+  // to this observer before running it, so changing its type stops it.
+  if (window.MutationObserver) {
+    var scriptWatcher = new MutationObserver(function (mutations) {
+      mutations.forEach(function (mutation) {
+        Array.prototype.forEach.call(mutation.addedNodes, function (node) {
+          var category = categoryToBlock(node);
+          if (category) holdBack(node, category);
+        });
+      });
+    });
+    scriptWatcher.observe(document.documentElement, { childList: true, subtree: true });
+  }
+
+  // Turns every held-back script whose category is now allowed into a real
+  // one. A copy is inserted in its place, because a script element that was
+  // once inert never runs, even after its type changes.
+  function releaseAllowedScripts() {
+    var held = document.querySelectorAll('script[type="text/plain"][data-cky-category]');
+    Array.prototype.forEach.call(held, function (old) {
+      if (!isAllowed(old.getAttribute('data-cky-category'))) return;
+      var script = document.createElement('script');
+      Array.prototype.forEach.call(old.attributes, function (a) {
+        if (a.name !== 'type' && a.name !== 'data-cky-category' && a.name !== 'data-cky-type') script.setAttribute(a.name, a.value);
+      });
+      var originalType = old.getAttribute('data-cky-type');
+      if (originalType) script.setAttribute('type', originalType);
+      if (!old.src) script.text = old.text;
+      script.__ckyAllowed = true;
+      if (old.parentNode) old.parentNode.replaceChild(script, old);
+    });
+  }
+
+  // Deletes a cookie on this host and on every parent domain, since it may
+  // have been set for .example.com rather than www.example.com.
+  function deleteCookie(name) {
+    var parts = location.hostname.split('.');
+    var domains = [''];
+    for (var i = 0; i < parts.length - 1; i++) domains.push('; domain=.' + parts.slice(i).join('.'));
+    domains.forEach(function (domain) {
+      document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/' + domain;
+    });
+  }
+
+  function deleteRefusedCookies(categories) {
+    var names = document.cookie.split(';').map(function (c) {
+      return c.split('=')[0].trim();
+    });
+    categories.forEach(function (category) {
+      if (isAllowed(category.key)) return;
+      (category.cookies || []).forEach(function (cookie) {
+        var id = String(cookie.cookieId || '').trim();
+        if (!id || id === COOKIE_NAME) return;
+        var prefix = id.charAt(id.length - 1) === '*' ? id.slice(0, -1) : null;
+        names.forEach(function (name) {
+          if (prefix !== null ? name.indexOf(prefix) === 0 : name === id) deleteCookie(name);
+        });
+      });
+    });
+  }
+
+  // Makes `choices` the rule from now on, runs what's now allowed, and lets
+  // the site's own code know. eventName: 'cookieyes_banner_load' | 'cookieyes_consent_update'.
+  function applyConsent(choices, info) {
+    allowed = Object.assign({}, choices);
+    currentMode = info.mode || currentMode;
+    releaseAllowedScripts();
+
+    var accepted = [];
+    var rejected = [];
+    Object.keys(allowed).forEach(function (key) {
+      (isAllowed(key) ? accepted : rejected).push(key);
+    });
+    window.ckyConsent = { consentId: info.consentId || null, mode: currentMode, categories: Object.assign({}, allowed) };
+    if (info.eventName) {
+      var detail = { accepted: accepted, rejected: rejected, consentId: info.consentId || null, mode: currentMode, action: info.action || null };
+      try {
+        document.dispatchEvent(new CustomEvent(info.eventName, { detail: detail }));
+      } catch (e) {
+        // Very old browsers without CustomEvent: window.ckyConsent is still set.
+      }
+    }
+  }
+
+  // No banner for this visitor (site paused, "Show banner" off, outside the
+  // geo-target): nobody can be asked, so nothing is held back.
+  function allowEverything(categories) {
+    var all = {};
+    (categories || []).forEach(function (category) {
+      all[category.key] = true;
+    });
+    blockRules = [];
+    allowed = all;
+    // Tagged scripts may name categories this site doesn't have: allow those too.
+    isAllowed = function () {
+      return true;
+    };
+    applyConsent(all, { eventName: 'cookieyes_banner_load', mode: 'none' });
+  }
+
+  // Waits for <body>: when this script is in <head>, a fast answer from the
+  // API can arrive before the body exists.
+  function whenBodyReady(fn) {
+    if (document.body) fn();
+    else document.addEventListener('DOMContentLoaded', fn);
+  }
+
+  // Before the API answers, follow what this visitor chose last time (from
+  // the cky_consent cookie); with no choice yet, only "necessary" runs.
+  (function applySavedChoiceEarly() {
+    var saved = readSavedConsent();
+    if (saved && saved.choices) applyConsent(saved.choices, { consentId: saved.id });
+  })();
+
+  // Tagged scripts further down the page don't exist yet at this point:
+  // release the allowed ones once the whole page has been parsed.
+  document.addEventListener('DOMContentLoaded', releaseAllowedScripts);
+
   function renderBanner(result) {
     var categories = result.categories;
     var layout = Object.assign({}, DEFAULT_LAYOUT, result.layout || {});
     var content = mergeContent(result.content);
     var general = Object.assign({}, DEFAULT_GENERAL, result.general || {});
-    // "Show banner" off, or this visitor is outside the geo-target: no banner, no revisit button.
-    if (general.showBanner === false || !isInGeoTarget(general)) return;
+    // "Show banner" off, or this visitor is outside the geo-target: no banner,
+    // no revisit button, and nothing held back.
+    if (general.showBanner === false || !isInGeoTarget(general)) {
+      allowEverything(categories);
+      return;
+    }
+    saveRules(rulesFromCategories(categories));
     var expiryDays = Number(general.consentExpiryDays) > 0 ? Number(general.consentExpiryDays) : DEFAULT_GENERAL.consentExpiryDays;
     var savedChoices = readSavedChoices();
     var savedConsent = readSavedConsent();
@@ -314,7 +553,16 @@
         category.key === 'necessary' || (savedChoices ? !!savedChoices[category.key] : mode === 'us');
     });
 
+    // The rule until the visitor chooses: their saved choice, or the
+    // template's default (GDPR: only necessary; US opt-out: everything).
+    applyConsent(choices, {
+      consentId: consentId,
+      mode: mode,
+      eventName: savedChoices || mode === 'us' ? 'cookieyes_banner_load' : null,
+    });
+
     var style = document.createElement('style');
+    // (renderBanner is only called once <body> exists — see whenBodyReady.)
     style.textContent = STYLES;
     document.head.appendChild(style);
 
@@ -497,7 +745,26 @@
       );
     }
 
-    function render() {
+    // Which control had focus, so it can get it back after the re-render
+    // (render() replaces the whole banner's HTML).
+    function focusKey(el) {
+      if (!el || !root.contains(el)) return null;
+      var keyAttrs = ['data-action', 'data-category', 'data-key', 'data-optout'];
+      return keyAttrs
+        .filter(function (a) { return el.hasAttribute(a); })
+        .map(function (a) { return '[' + a + (el.getAttribute(a) ? '="' + el.getAttribute(a).replace(/"/g, '\\"') + '"' : '') + ']'; })
+        .join('');
+    }
+
+    // The open dialog: the preference centre, the opt-out dialog, or a popup notice.
+    function modalElement() {
+      if (view === 'preferences' || view === 'optout') return root.querySelector('.cky-pref') || root.querySelector('.cky-notice');
+      if (view === 'notice' && layout.noticeType === 'popup') return root.querySelector('.cky-notice');
+      return null;
+    }
+
+    function render(options) {
+      var previousFocus = focusKey(document.activeElement);
       var preferenceOpen = view === 'preferences';
       var html = '';
 
@@ -528,14 +795,47 @@
       }
 
       root.innerHTML = html;
+
+      // Keyboard users: keep focus where it was; when a dialog has just
+      // opened, move into it; when going back to the revisit button, focus it.
+      var restored = previousFocus && root.querySelector(previousFocus);
+      var modal = modalElement();
+      if (options && options.focus === 'revisit') restored = root.querySelector('.cky-revisit');
+      else if (options && options.focus === 'dialog' && modal) restored = modal.querySelector('button, input:not([disabled])');
+      if (restored) restored.focus();
     }
 
     render();
 
+    // Esc closes the preference centre / opt-out dialog (never the first
+    // notice — that would count as a choice). Tab stays inside an open dialog.
+    root.addEventListener('keydown', function (event) {
+      var modal = modalElement();
+      if (event.key === 'Escape') {
+        var closer =
+          view === 'preferences' ? root.querySelector('[data-action="close-preferences"], [data-action="toggle-preferences"]')
+          : view === 'optout' ? root.querySelector('[data-action="cancel-optout"]')
+          : null;
+        if (closer) closer.click();
+        return;
+      }
+      if (event.key !== 'Tab' || !modal) return;
+      var items = modal.querySelectorAll('button, input:not([disabled]), a[href]');
+      if (!items.length) return;
+      var first = items[0];
+      var last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+
     // Records the choice in the site's Consent Log. keepalive lets the request
     // finish even when "reload on consent" reloads the page straight after.
-    // Only for settings loaded from the API — the config.json fallback has
-    // no site to log against. A failed request never affects the banner.
+    // A failed request never affects the banner.
     function logConsent(action) {
       if (result.source !== 'remote') return;
       try {
@@ -564,20 +864,23 @@
     function finish(action) {
       if (!consentId) consentId = newConsentId();
       setCookie(COOKIE_NAME, JSON.stringify({ v: 1, id: consentId, choices: choices, ts: Date.now() }), expiryDays);
+      applyConsent(choices, { consentId: consentId, mode: mode, action: action, eventName: 'cookieyes_consent_update' });
+      deleteRefusedCookies(categories);
       logConsent(action);
       if (general.reloadOnConsent) {
         window.location.reload();
         return;
       }
+      var cameFromRevisit = openedFromRevisit;
       openedFromRevisit = false;
       view = 'revisit';
-      render();
+      render(cameFromRevisit ? { focus: 'revisit' } : null);
     }
 
     function openPreferences(fromRevisit) {
       openedFromRevisit = fromRevisit;
       view = mode === 'us' ? 'optout' : 'preferences';
-      render();
+      render({ focus: 'dialog' });
     }
 
     // Opens the preference centre (GDPR) or the opt-out dialog (US) from the
@@ -611,7 +914,7 @@
           syncChoices();
           if (action === 'close-preferences') view = openedFromRevisit ? 'revisit' : 'notice';
           else view = view === 'preferences' ? 'notice' : 'preferences';
-          render();
+          render({ focus: view === 'revisit' ? 'revisit' : view === 'preferences' ? 'dialog' : null });
           return;
 
         case 'toggle-overview':
@@ -633,7 +936,7 @@
 
         case 'cancel-optout':
           view = openedFromRevisit ? 'revisit' : 'notice';
-          render();
+          render({ focus: view === 'revisit' ? 'revisit' : null });
           return;
 
         case 'save-optout':
@@ -671,51 +974,53 @@
     });
   }
 
-  // Try the user's own categories by site id first; fall back to the
-  // bundled config.json whenever that's not possible — no site id, the
-  // id is unknown, the request fails, or the account has no categories yet.
-  function fetchRemoteCategories() {
-    if (!siteId) return Promise.reject(new Error('no site id configured'));
+  // Loads this site's categories and banner settings. A 404 (unknown or
+  // paused site) or 403 (snippet used on another website) means "no banner
+  // here" on purpose. Network errors and 5xx (e.g. the server waking up) are
+  // retried once after a few seconds.
+  function fetchSiteSettings(attempt) {
+    if (!siteId) return Promise.reject(Object.assign(new Error('no data-site-id on the script tag'), { noBanner: true }));
 
-    return fetch(apiBase + '/api/public/categories/' + encodeURIComponent(siteId)).then(function (res) {
-      // 404: unknown or paused site. 403: snippet used on another website.
-      // Both are a deliberate "no banner here", so don't fall back to defaults.
-      if (res.status === 404 || res.status === 403) {
-        var refused = new Error('no banner for this site id (' + res.status + ')');
-        refused.noFallback = true;
-        throw refused;
-      }
-      if (!res.ok) throw new Error('failed to load categories (' + res.status + ')');
-      return res.json();
-    }).then(function (body) {
-      var data = body.data || {};
-      if (!data.categories || !data.categories.length) throw new Error('no categories for this site id');
-      return { source: 'remote', categories: data.categories, layout: data.layout, colors: data.colors, content: data.content, general: data.general };
-    });
+    return fetch(apiBase + '/api/public/categories/' + encodeURIComponent(siteId))
+      .then(function (res) {
+        if (res.status === 404 || res.status === 403) {
+          throw Object.assign(new Error('no banner for this site id (' + res.status + ')'), { noBanner: true });
+        }
+        if (!res.ok) throw new Error('failed to load banner settings (' + res.status + ')');
+        return res.json();
+      })
+      .then(function (body) {
+        var data = body.data || {};
+        if (!data.categories || !data.categories.length) throw new Error('no categories for this site id');
+        return { source: 'remote', categories: data.categories, layout: data.layout, colors: data.colors, content: data.content, general: data.general };
+      })
+      .catch(function (err) {
+        if (err.noBanner || attempt >= 2) throw err;
+        return new Promise(function (resolve) {
+          setTimeout(resolve, 3000);
+        }).then(function () {
+          return fetchSiteSettings(attempt + 1);
+        });
+      });
   }
 
-  function fetchConfigCategories() {
-    return fetch(configUrl).then(function (res) {
-      if (!res.ok) throw new Error('failed to load config.json (' + res.status + ')');
-      return res.json();
-    }).then(function (config) {
-      return { categories: config.categories, layout: config.layout, colors: config.colors, content: config.content, general: config.general };
-    });
-  }
-
-  fetchRemoteCategories()
-    .catch(function (err) {
-      if (err.noFallback) {
+  fetchSiteSettings(1).then(
+    function (result) {
+      whenBodyReady(function () {
+        renderBanner(result);
+      });
+    },
+    function (err) {
+      if (err.noBanner) {
+        // The site owner turned the banner off (or it isn't theirs): don't
+        // keep the site's scripts locked up with nobody to ask.
         console.info('[banner.js] ' + err.message + ' — not showing a banner');
-        return null;
+        allowEverything([]);
+        return;
       }
-      console.warn('[banner.js] falling back to config.json —', err.message);
-      return fetchConfigCategories();
-    })
-    .then(function (result) {
-      if (result) renderBanner(result);
-    })
-    .catch(function (err) {
-      console.error('[banner.js] could not load categories from either source', err);
-    });
+      // The server couldn't be reached. Scripts stay held back, except what
+      // the visitor already agreed to (applied above from their cookie).
+      console.error('[banner.js] could not load the banner settings —', err.message);
+    }
+  );
 })();

@@ -12,4 +12,3 @@ function formatUser(user) {
 }
 
 module.exports = formatUser;
-``

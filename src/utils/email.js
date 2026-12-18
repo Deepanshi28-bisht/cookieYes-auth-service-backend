@@ -26,10 +26,13 @@ async function sendPasswordResetEmail(to, resetUrl) {
   };
 
   if (env.nodeEnv !== 'production') {
-    // In dev, avoid failing the whole flow if SMTP isn't configured yet.
+    // In dev the link is printed, so the flow can be tested without email.
     console.log(`[dev] Password reset link for ${to}: ${resetUrl}`);
+    // No SMTP configured yet: the printed link is all there is.
+    if (!env.smtp.host) return;
   }
 
+  // Throws if the mail server refuses; the caller logs it (see forgotPassword).
   await transporter.sendMail(mailOptions);
 }
 

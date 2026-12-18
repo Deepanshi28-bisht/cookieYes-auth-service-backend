@@ -69,10 +69,12 @@ const getPublicCategories = asyncHandler(async (req, res) => {
 
   const cookies = await Cookie.find({ site: site._id })
     .sort('createdAt')
-    .select('category cookieId duration description -_id')
+    .select('category cookieId domain duration scriptUrlPattern description -_id')
     .lean();
 
-  // Only the visitor-facing fields leave the server — no ids, domains or script patterns.
+  // Only what the banner needs leaves the server — no database ids. The
+  // cookie's domain and script URL pattern are there so banner.js can block
+  // matching scripts until consent and delete the cookies on reject.
   const publicCategories = categories.map(({ _id, key, label, description, order }) => ({
     key,
     label,
@@ -80,9 +82,11 @@ const getPublicCategories = asyncHandler(async (req, res) => {
     order,
     cookies: cookies
       .filter((cookie) => String(cookie.category) === String(_id))
-      .map(({ cookieId, duration, description: cookieDescription }) => ({
+      .map(({ cookieId, domain, duration, scriptUrlPattern, description: cookieDescription }) => ({
         cookieId,
+        domain,
         duration,
+        scriptUrlPattern: scriptUrlPattern || '',
         description: cookieDescription,
       })),
   }));

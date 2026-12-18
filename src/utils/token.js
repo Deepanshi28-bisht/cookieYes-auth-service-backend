@@ -2,14 +2,16 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const env = require('../config/env');
 
-function signAccessToken(userId) {
-  return jwt.sign({ sub: userId }, env.jwt.accessSecret, {
+// Both tokens carry `sid`, the id of the Session row for this login, so the
+// server can refuse them once that session is deleted (logout, password reset).
+function signAccessToken(userId, sessionId) {
+  return jwt.sign({ sub: String(userId), sid: String(sessionId) }, env.jwt.accessSecret, {
     expiresIn: env.jwt.accessExpiresIn,
   });
 }
 
-function signRefreshToken(userId) {
-  return jwt.sign({ sub: userId }, env.jwt.refreshSecret, {
+function signRefreshToken(userId, sessionId) {
+  return jwt.sign({ sub: String(userId), sid: String(sessionId) }, env.jwt.refreshSecret, {
     expiresIn: env.jwt.refreshExpiresIn,
   });
 }
