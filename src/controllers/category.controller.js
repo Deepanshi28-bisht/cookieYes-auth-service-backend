@@ -22,6 +22,10 @@ async function findOrSeedCategories(siteId, { lean = false } = {}) {
       // { site, key } unique index lets only one win. Read what it wrote.
       if (err.code !== 11000) throw err;
       categories = await Category.find({ site: siteId }).sort('order');
+      // Nothing there either: the duplicate wasn't another request seeding this
+      // site but a stale index (e.g. an old user_1_key_1). Fail loudly instead of
+      // returning an empty list.
+      if (categories.length === 0) throw err;
     }
     if (lean) categories = categories.map((category) => category.toObject());
   }
