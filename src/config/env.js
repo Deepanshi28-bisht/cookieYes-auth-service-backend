@@ -12,6 +12,9 @@ module.exports = {
   port: process.env.PORT || 5000,
   nodeEnv: process.env.NODE_ENV || 'development',
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5000',
+  // How many proxies sit in front of the app (Render's load balancer = 1).
+  // Express then takes the visitor's IP from X-Forwarded-For. 0 = no proxy.
+  trustProxy: Number(process.env.TRUST_PROXY || 1),
 
   mongoUri: required('MONGO_URI'),
 

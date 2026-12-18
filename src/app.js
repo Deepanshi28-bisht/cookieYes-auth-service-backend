@@ -18,6 +18,11 @@ const app = express();
 // Postman) should still get the full response, not an empty 304.
 app.set('etag', false);
 
+// Behind Render's load balancer the socket address is the proxy's, so
+// req.ip (consent log IP, rate limiting) would be the same for everyone.
+// Trusting the proxy makes req.ip the visitor's address from X-Forwarded-For.
+app.set('trust proxy', env.trustProxy);
+
 app.use(helmet());
 app.use(morgan(env.nodeEnv === 'development' ? 'dev' : 'combined'));
 
