@@ -678,6 +678,13 @@
     if (!siteId) return Promise.reject(new Error('no site id configured'));
 
     return fetch(apiBase + '/api/public/categories/' + encodeURIComponent(siteId)).then(function (res) {
+      // 404: unknown or paused site. 403: snippet used on another website.
+      // Both are a deliberate "no banner here", so don't fall back to defaults.
+      if (res.status === 404 || res.status === 403) {
+        var refused = new Error('no banner for this site id (' + res.status + ')');
+        refused.noFallback = true;
+        throw refused;
+      }
       if (!res.ok) throw new Error('failed to load categories (' + res.status + ')');
       return res.json();
     }).then(function (body) {
@@ -698,10 +705,16 @@
 
   fetchRemoteCategories()
     .catch(function (err) {
+      if (err.noFallback) {
+        console.info('[banner.js] ' + err.message + ' — not showing a banner');
+        return null;
+      }
       console.warn('[banner.js] falling back to config.json —', err.message);
       return fetchConfigCategories();
     })
-    .then(renderBanner)
+    .then(function (result) {
+      if (result) renderBanner(result);
+    })
     .catch(function (err) {
       console.error('[banner.js] could not load categories from either source', err);
     });
