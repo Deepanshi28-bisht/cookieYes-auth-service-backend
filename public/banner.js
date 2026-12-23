@@ -60,6 +60,59 @@
   var regionOverride = attr('data-region').toLowerCase();
   var countryOverride = attr('data-country').toUpperCase();
 
+  // ---- Google Consent Mode v2 ----
+  // Turned on by data-gcm="on" in the snippet (the General tab's switch adds
+  // it). Read from the tag, not the API: the default below must reach
+  // dataLayer before any Google tag runs, and the API answers too late.
+  var gcmEnabled = attr('data-gcm').toLowerCase() === 'on';
+
+  if (gcmEnabled) {
+    window.dataLayer = window.dataLayer || [];
+    // Reuse the site's own gtag if it already has one. Ours must push the
+    // `arguments` object, not an array: Google ignores plain arrays.
+    if (typeof window.gtag !== 'function') {
+      window.gtag = function () {
+        window.dataLayer.push(arguments);
+      };
+    }
+    // Before the visitor has chosen: everything denied except security.
+    // wait_for_update gives the saved/new choice up to 500 ms to arrive
+    // before Google tags act on this default.
+    window.gtag('consent', 'default', {
+      ad_storage: 'denied',
+      ad_user_data: 'denied',
+      ad_personalization: 'denied',
+      analytics_storage: 'denied',
+      functionality_storage: 'denied',
+      personalization_storage: 'denied',
+      security_storage: 'granted',
+      wait_for_update: 500,
+    });
+  }
+
+  // Our categories → Google's signals. "necessary" is security_storage,
+  // which the default already grants. "performance" has no Google signal.
+  var GCM_SIGNALS = {
+    functional: ['functionality_storage', 'personalization_storage'],
+    analytics: ['analytics_storage'],
+    advertisement: ['ad_storage', 'ad_user_data', 'ad_personalization'],
+  };
+
+  // Tells Google tags what's allowed now. Called from applyConsent, which
+  // every path goes through (saved choice, new choice, US opt-out, no
+  // banner/paused), using isAllowed so those paths' rules all apply.
+  function sendGoogleConsentUpdate() {
+    if (!gcmEnabled) return;
+    var signals = { security_storage: 'granted' };
+    Object.keys(GCM_SIGNALS).forEach(function (category) {
+      var state = isAllowed(category) ? 'granted' : 'denied';
+      GCM_SIGNALS[category].forEach(function (signal) {
+        signals[signal] = state;
+      });
+    });
+    window.gtag('consent', 'update', signals);
+  }
+
   function getCookie(name) {
     var match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
     return match ? decodeURIComponent(match[1]) : null;
@@ -474,6 +527,9 @@
   function applyConsent(choices, info) {
     allowed = Object.assign({}, choices);
     currentMode = info.mode || currentMode;
+    // Before releasing scripts, so a Google tag that is released right now
+    // already sees the visitor's choice.
+    sendGoogleConsentUpdate();
     releaseAllowedScripts();
 
     var accepted = [];

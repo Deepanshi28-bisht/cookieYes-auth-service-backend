@@ -1,4 +1,4 @@
-const { body } = require('express-validator');
+const { body, param } = require('express-validator');
 const {
   NOTICE_TYPES,
   POSITIONS_BY_TYPE,
@@ -8,12 +8,16 @@ const {
 const { LIGHT, THEMES } = require('../data/colorThemes');
 const {
   CONTENT_FIELDS,
+  TRANSLATABLE_FIELDS,
   CONSENT_TEMPLATES,
   GEO_TARGETS,
   MIN_EXPIRY_DAYS,
   MAX_EXPIRY_DAYS,
 } = require('../data/bannerContent');
 const { COUNTRY_CODES } = require('../data/countryTimeZones');
+const { LANGUAGE_CODES } = require('../data/languages');
+
+const UNKNOWN_LANGUAGE = `Unknown language code. Use one of: ${LANGUAGE_CODES.join(', ')}`;
 
 // Absolute http(s) URLs only — the banner puts this in an href, so
 // javascript: and friends must never get through.
@@ -117,9 +121,56 @@ const updateGeneralValidator = [
     .withMessage(`Consent expiry must be a whole number of days between ${MIN_EXPIRY_DAYS} and ${MAX_EXPIRY_DAYS}`)
     .toInt(),
   body('reloadOnConsent').isBoolean({ strict: true }).withMessage('reloadOnConsent must be true or false'),
+  // Optional so a dashboard that doesn't send it yet (an older open tab) can
+  // still save the General tab. When it is sent, it must be a real boolean.
+  body('googleConsentMode')
+    .optional()
+    .isBoolean({ strict: true })
+    .withMessage('googleConsentMode must be true or false'),
+];
+
+// PUT /languages — { default: 'en', enabled: ['en', 'fr'] }
+const updateLanguagesValidator = [
+  body('default').isIn(LANGUAGE_CODES).withMessage(UNKNOWN_LANGUAGE),
+  body('enabled')
+    .isArray({ min: 1, max: LANGUAGE_CODES.length })
+    .withMessage('enabled must be a list of language codes')
+    .bail()
+    .custom((codes, { req }) => {
+      const unknown = codes.find((code) => !LANGUAGE_CODES.includes(code));
+      if (unknown !== undefined) throw new Error(`Unknown language code "${unknown}". Use one of: ${LANGUAGE_CODES.join(', ')}`);
+      if (new Set(codes).size !== codes.length) throw new Error('Each language can only be added once');
+      if (!codes.includes(req.body.default)) throw new Error('The default language must be one of the enabled languages');
+      return true;
+    }),
+];
+
+// PUT /content/:lang — one language's text. Every field is optional and may
+// be empty: an empty field shows the default language's text on the banner.
+// Only text fields are read; switches, the revisit position and the policy
+// URL are shared and can only be changed through PUT /content.
+const updateTranslationValidator = [
+  param('lang').isIn(LANGUAGE_CODES).withMessage(UNKNOWN_LANGUAGE),
+  ...Object.keys(TRANSLATABLE_FIELDS).map((section) =>
+    body(section).optional().isObject().withMessage(`${section} must be an object`)
+  ),
+  ...Object.entries(TRANSLATABLE_FIELDS).flatMap(([section, fields]) =>
+    Object.entries(fields).map(([key, field]) =>
+      body(`${section}.${key}`)
+        .optional({ values: 'null' })
+        .isString()
+        .withMessage(`${field.label} must be text`)
+        .bail()
+        .trim()
+        .isLength({ max: field.max })
+        .withMessage(`${field.label} must be at most ${field.max} characters`)
+    )
+  ),
 ];
 
 module.exports = {
+  updateLanguagesValidator,
+  updateTranslationValidator,
   updateLayoutValidator,
   updateColorsValidator,
   updateContentValidator,

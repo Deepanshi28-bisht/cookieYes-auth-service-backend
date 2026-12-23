@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { LIGHT, THEMES } = require('../data/colorThemes');
 const {
   CONTENT_FIELDS,
+  TRANSLATABLE_FIELDS,
   DEFAULT_CONTENT,
   CONSENT_TEMPLATES,
   GEO_TARGETS,
@@ -10,6 +11,7 @@ const {
   MAX_EXPIRY_DAYS,
 } = require('../data/bannerContent');
 const { COUNTRY_CODES } = require('../data/countryTimeZones');
+const { LANGUAGE_CODES, DEFAULT_LANGUAGES } = require('../data/languages');
 
 // Allowed values, shared with the validator so the two can't drift apart.
 const NOTICE_TYPES = ['box', 'banner', 'popup'];
@@ -67,6 +69,23 @@ const contentSections = Object.fromEntries(
   ])
 );
 
+// One language's copy of the banner text: only the translatable (text)
+// fields, all optional. An empty or missing field falls back to the default
+// language's text in `content`, so a half-finished translation never shows a
+// blank button. No defaults here, so nothing is stored until it's written.
+const translationSections = Object.fromEntries(
+  Object.entries(TRANSLATABLE_FIELDS).map(([section, fields]) => [
+    section,
+    Object.fromEntries(
+      Object.entries(fields).map(([key, field]) => [key, { type: String, trim: true, maxlength: field.max }])
+    ),
+  ])
+);
+
+// translations.fr, translations.de, … — one fixed path per known language,
+// so an unknown code can never be stored.
+const translationsSchema = Object.fromEntries(LANGUAGE_CODES.map((code) => [code, translationSections]));
+
 // One document per site: how that site's consent banner is laid out on the page.
 const bannerSettingsSchema = new mongoose.Schema(
   {
@@ -94,7 +113,16 @@ const bannerSettingsSchema = new mongoose.Schema(
       theme: { type: String, enum: THEMES, default: DEFAULT_COLORS.theme },
       ...colorSections,
     },
+    // `content` is the banner text in the DEFAULT language (languages.default).
+    // Sites from before languages existed keep working unchanged: their
+    // content is English and English is their only language.
     content: contentSections,
+    languages: {
+      default: { type: String, enum: LANGUAGE_CODES },
+      enabled: { type: [{ type: String, enum: LANGUAGE_CODES }], default: undefined },
+    },
+    // The other languages' text, keyed by language code.
+    translations: translationsSchema,
     general: {
       consentTemplate: { type: String, enum: CONSENT_TEMPLATES, default: DEFAULT_GENERAL.consentTemplate },
       geoTarget: { type: String, enum: GEO_TARGETS, default: DEFAULT_GENERAL.geoTarget },
@@ -107,12 +135,35 @@ const bannerSettingsSchema = new mongoose.Schema(
         default: DEFAULT_GENERAL.consentExpiryDays,
       },
       reloadOnConsent: { type: Boolean, default: DEFAULT_GENERAL.reloadOnConsent },
+      googleConsentMode: { type: Boolean, default: DEFAULT_GENERAL.googleConsentMode },
     },
   },
   { timestamps: true }
 );
 
 const BannerSettings = mongoose.model('BannerSettings', bannerSettingsSchema);
+
+// { default, enabled } with unknown codes dropped and the default always
+// enabled, listed first. No saved value (every site from before languages
+// existed) means English only.
+function normaliseLanguages(saved) {
+  const defaultCode = LANGUAGE_CODES.includes(saved && saved.default) ? saved.default : DEFAULT_LANGUAGES.default;
+  const enabled = ((saved && saved.enabled) || []).filter((code) => LANGUAGE_CODES.includes(code));
+  return {
+    default: defaultCode,
+    enabled: [defaultCode, ...LANGUAGE_CODES.filter((code) => code !== defaultCode && enabled.includes(code))],
+  };
+}
+
+// A translation with every text field present ('' when not written yet).
+function emptyTranslation(saved = {}) {
+  return Object.fromEntries(
+    Object.entries(TRANSLATABLE_FIELDS).map(([section, fields]) => [
+      section,
+      Object.fromEntries(Object.keys(fields).map((key) => [key, (saved[section] && saved[section][key]) || ''])),
+    ])
+  );
+}
 
 // Returns the site's layout, colours, content and general settings as plain objects, falling back to
 // the defaults for anything never published (no document is
@@ -132,10 +183,23 @@ async function getSettingsForSite(siteId) {
     content[section] = { ...DEFAULT_CONTENT[section], ...savedContent[section] };
   });
 
+  const languages = normaliseLanguages(settings.languages);
+
+  // Every language except the default gets a full set of text fields, ''
+  // where nothing has been written, so the dashboard always gets the same shape.
+  // Includes disabled languages, so re-adding one brings its text back.
+  const savedTranslations = settings.translations || {};
+  const translations = {};
+  LANGUAGE_CODES.filter((code) => code !== languages.default).forEach((code) => {
+    translations[code] = emptyTranslation(savedTranslations[code]);
+  });
+
   return {
     layout: { ...DEFAULT_LAYOUT, ...settings.layout },
     colors,
     content,
+    languages,
+    translations,
     general: {
       ...DEFAULT_GENERAL,
       ...settings.general,
@@ -146,6 +210,8 @@ async function getSettingsForSite(siteId) {
 
 module.exports = BannerSettings;
 module.exports.getSettingsForSite = getSettingsForSite;
+module.exports.normaliseLanguages = normaliseLanguages;
+module.exports.emptyTranslation = emptyTranslation;
 module.exports.HEX_COLOR = HEX_COLOR;
 module.exports.DEFAULT_COLORS = DEFAULT_COLORS;
 module.exports.NOTICE_TYPES = NOTICE_TYPES;

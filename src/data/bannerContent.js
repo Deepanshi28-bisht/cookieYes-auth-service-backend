@@ -89,6 +89,10 @@ const DEFAULT_GENERAL = {
   showBanner: true,
   consentExpiryDays: 365,
   reloadOnConsent: false,
+  // Send Google Consent Mode v2 signals (gtag 'consent' default/update).
+  // banner.js reads this from the snippet's data-gcm attribute, not from
+  // here, because the default signal must go out before any Google tag runs.
+  googleConsentMode: false, 
 };
 
 const DEFAULT_CONTENT = Object.fromEntries(
@@ -98,8 +102,20 @@ const DEFAULT_CONTENT = Object.fromEntries(
   ])
 );
 
+// The fields each language has its own copy of: every 'text' field. On/off
+// switches (bool), the revisit position (enum) and the policy URL (url) are
+// shared by all languages and live only in `content`.
+// { notice: { title: field, … }, preference: { … }, … }
+const TRANSLATABLE_FIELDS = Object.fromEntries(
+  Object.entries(CONTENT_FIELDS).map(([section, fields]) => [
+    section,
+    Object.fromEntries(Object.entries(fields).filter(([, field]) => field.kind === 'text')),
+  ])
+);
+
 module.exports = {
   CONTENT_FIELDS,
+  TRANSLATABLE_FIELDS,
   DEFAULT_CONTENT,
   CONSENT_TEMPLATES,
   GEO_TARGETS,

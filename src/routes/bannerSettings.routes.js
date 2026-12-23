@@ -6,6 +6,8 @@ const {
   updateLayout,
   updateColors,
   updateContent,
+  updateLanguages,
+  updateTranslation,
   updateGeneral,
 } = require('../controllers/bannerSettings.controller');
 const validate = require('../middlewares/validate.middleware');
@@ -13,6 +15,8 @@ const {
   updateLayoutValidator,
   updateColorsValidator,
   updateContentValidator,
+  updateLanguagesValidator,
+  updateTranslationValidator,
   updateGeneralValidator,
 } = require('../validators/bannerSettings.validator');
 
@@ -25,7 +29,9 @@ router.get('/', getSettings);
 router.get('/layout', getLayout);
 router.put('/layout', updateLayoutValidator, validate, updateLayout);
 router.put('/colors', updateColorsValidator, validate, updateColors);
-router.put('/content', updateContentValidator, validate, updateContent);
+router.put('/content', updateContentValidator, validate, updateContent); // default language
+router.put('/content/:lang', updateTranslationValidator, validate, updateTranslation); // any other language
+router.put('/languages', updateLanguagesValidator, validate, updateLanguages);
 router.put('/general', updateGeneralValidator, validate, updateGeneral);
 
 module.exports = router;

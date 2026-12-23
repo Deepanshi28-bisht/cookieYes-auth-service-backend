@@ -6,6 +6,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const findPublicSite = require('../utils/findPublicSite');
 const defaultCategories = require('../data/defaultCategories');
 const { timeZonesForCountries } = require('../data/countryTimeZones');
+const { LANGUAGE_NAMES } = require('../data/languages');
 
 // A site's categories, seeding the defaults the first time anyone asks
 // (the dashboard or the banner, whichever comes first).
@@ -40,13 +41,33 @@ const getCategories = asyncHandler(async (req, res) => {
 });
 
 // POST /api/sites/:siteId/categories/:id
+// Body: { name, description, translations?: { fr: { label, description } } }.
+// name/description are the default language; translations are optional and
+// only the languages sent are changed.
 const updateCategory = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const { name: label, description } = req.body;
+  const { name: label, description, translations = {} } = req.body;
+
+  const update = { label, description };
+  const codes = Object.keys(translations);
+  if (codes.length) {
+    const { languages } = await getSettingsForSite(req.site._id);
+    codes.forEach((code) => {
+      if (code === languages.default) {
+        throw new ApiError(400, `${LANGUAGE_NAMES[code]} is the default language: use name and description`);
+      }
+      if (!languages.enabled.includes(code)) {
+        throw new ApiError(400, `Add ${LANGUAGE_NAMES[code]} to the banner's languages before translating it`);
+      }
+      // Dotted paths, so the other languages' translations are left alone.
+      update[`translations.${code}.label`] = translations[code].label || '';
+      update[`translations.${code}.description`] = translations[code].description || '';
+    });
+  }
 
   const category = await Category.findOneAndUpdate(
     { _id: id, site: req.site._id }, // ownership check baked into the query
-    { label, description },
+    update,
     { new: true, runValidators: true }
   );
 
