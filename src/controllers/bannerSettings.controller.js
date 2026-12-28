@@ -78,15 +78,15 @@ const updateGeneral = asyncHandler(async (req, res) => {
 
   const general = { consentTemplate, geoTarget, geoCountries, showBanner, consentExpiryDays, reloadOnConsent };
 
-  // The validator lets googleConsentMode be left out (a dashboard tab opened
-  // before the switch existed). This update replaces the whole `general`
-  // object, so keep the saved value then instead of quietly resetting it.
-  if (typeof req.body.googleConsentMode === 'boolean') {
-    general.googleConsentMode = req.body.googleConsentMode;
-  } else {
-    const current = await getSettingsForSite(req.site._id);
-    general.googleConsentMode = current.general.googleConsentMode;
-  }
+  // The validator lets these switches be left out (a dashboard tab opened
+  // before they existed). This update replaces the whole `general` object,
+  // so keep the saved value then instead of quietly resetting it.
+  const OPTIONAL_SWITCHES = ['googleConsentMode', 'respectGpc'];
+  const missing = OPTIONAL_SWITCHES.filter((key) => typeof req.body[key] !== 'boolean');
+  const current = missing.length ? await getSettingsForSite(req.site._id) : null;
+  OPTIONAL_SWITCHES.forEach((key) => {
+    general[key] = typeof req.body[key] === 'boolean' ? req.body[key] : current.general[key];
+  });
 
   await BannerSettings.findOneAndUpdate({ site: req.site._id }, { general }, UPSERT);
 

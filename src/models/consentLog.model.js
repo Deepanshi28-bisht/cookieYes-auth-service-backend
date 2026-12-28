@@ -3,7 +3,8 @@ const mongoose = require('mongoose');
 const CONSENT_STATUSES = ['accepted', 'rejected', 'partial'];
 // What the visitor clicked. 'close' is the notice's × button, 'optout' the
 // US "Do Not Sell" dialog, 'save' the preference centre's save button.
-const CONSENT_ACTIONS = ['accept-all', 'reject-all', 'save', 'close', 'optout'];
+// 'gpc': opted out automatically because the browser sent Global Privacy Control.
+const CONSENT_ACTIONS = ['accept-all', 'reject-all', 'save', 'close', 'optout', 'gpc'];
 const CONSENT_MODES = ['gdpr', 'us'];
 
 // One row per choice a visitor makes on a site's banner — the proof of

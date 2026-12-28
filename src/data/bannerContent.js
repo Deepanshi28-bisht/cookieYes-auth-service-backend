@@ -92,7 +92,10 @@ const DEFAULT_GENERAL = {
   // Send Google Consent Mode v2 signals (gtag 'consent' default/update).
   // banner.js reads this from the snippet's data-gcm attribute, not from
   // here, because the default signal must go out before any Google tag runs.
-  googleConsentMode: false, 
+  googleConsentMode: false,
+  // Honour the browser's Global Privacy Control signal on the US opt-out
+  // banner: a visitor with navigator.globalPrivacyControl on is opted out.
+  respectGpc: true,
 };
 
 const DEFAULT_CONTENT = Object.fromEntries(

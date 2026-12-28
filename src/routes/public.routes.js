@@ -3,6 +3,7 @@ const rateLimit = require('express-rate-limit');
 
 const { getPublicCategories } = require('../controllers/category.controller');
 const { recordConsent } = require('../controllers/consentLog.controller');
+const { getPublicCookiePolicy } = require('../controllers/cookiePolicy.controller');
 const validate = require('../middlewares/validate.middleware');
 const { recordConsentValidator } = require('../validators/consent.validator');
 
@@ -34,6 +35,9 @@ const perIpLimiter = rateLimit({
 // No requireAuth here on purpose — these are called by the banner script from
 // arbitrary third-party origins that have no login of their own.
 router.get('/categories/:publicId', getPublicCategories);
+
+// The data for a cookie policy page on the owner's website (same rules as above).
+router.get('/cookie-policy/:publicId', getPublicCookiePolicy);
 
 // app.js parses JSON only for the dashboard API (mounted after this router),
 // so this route parses its own small body. banner.js sends it as text/plain

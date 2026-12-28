@@ -3,6 +3,7 @@ const Category = require('../models/category.model');
 const Cookie = require('../models/cookie.model');
 const BannerSettings = require('../models/bannerSettings.model');
 const ConsentLog = require('../models/consentLog.model');
+const CookiePolicy = require('../models/cookiePolicy.model');
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 const formatSite = require('../utils/formatSite');
@@ -80,6 +81,7 @@ const deleteSite = asyncHandler(async (req, res) => {
     Category.deleteMany({ site: siteId }),
     BannerSettings.deleteOne({ site: siteId }),
     ConsentLog.deleteMany({ site: siteId }),
+    CookiePolicy.deleteOne({ site: siteId }),
   ]);
   await req.site.deleteOne();
 

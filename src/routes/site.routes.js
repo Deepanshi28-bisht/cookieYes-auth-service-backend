@@ -10,6 +10,7 @@ const categoryRoutes = require('./category.routes');
 const cookieRoutes = require('./cookie.routes');
 const bannerSettingsRoutes = require('./bannerSettings.routes');
 const consentLogRoutes = require('./consentLog.routes');
+const cookiePolicyRoutes = require('./cookiePolicy.routes');
 
 const router = express.Router();
 
@@ -29,5 +30,6 @@ router.use('/:siteId/categories', loadSite, categoryRoutes);
 router.use('/:siteId/cookies', loadSite, cookieRoutes);
 router.use('/:siteId/banner-settings', loadSite, bannerSettingsRoutes);
 router.use('/:siteId/consent-logs', loadSite, consentLogRoutes);
+router.use('/:siteId/cookie-policy', loadSite, cookiePolicyRoutes);
 
 module.exports = router;

@@ -136,6 +136,7 @@ const bannerSettingsSchema = new mongoose.Schema(
       },
       reloadOnConsent: { type: Boolean, default: DEFAULT_GENERAL.reloadOnConsent },
       googleConsentMode: { type: Boolean, default: DEFAULT_GENERAL.googleConsentMode },
+      respectGpc: { type: Boolean, default: DEFAULT_GENERAL.respectGpc },
     },
   },
   { timestamps: true }

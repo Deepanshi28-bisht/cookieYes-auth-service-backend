@@ -127,6 +127,11 @@ const updateGeneralValidator = [
     .optional()
     .isBoolean({ strict: true })
     .withMessage('googleConsentMode must be true or false'),
+  // Optional for the same reason, until every open dashboard sends it.
+  body('respectGpc')
+    .optional()
+    .isBoolean({ strict: true })
+    .withMessage('respectGpc must be true or false'),
 ];
 
 // PUT /languages — { default: 'en', enabled: ['en', 'fr'] }

@@ -57,6 +57,13 @@
   } catch (e) {
     apiBase = location.origin;
   }
+  // data-lang="de" on the tag picks the banner's language when the site has it
+  // enabled (it beats the page's <html lang> and the browser's languages).
+  var langOverride = attr('data-lang');
+
+  // Global Privacy Control: the browser's "do not sell or share" signal.
+  // Only honoured on the US opt-out banner (see renderBanner).
+  var gpcOn = navigator.globalPrivacyControl === true;
   var regionOverride = attr('data-region').toLowerCase();
   var countryOverride = attr('data-country').toUpperCase();
 
@@ -179,6 +186,19 @@
     showBanner: true,
     consentExpiryDays: 365,
     reloadOnConsent: false,
+    respectGpc: true, // honour Global Privacy Control on the US opt-out banner
+  };
+
+  // Visitor-facing text the Content tab doesn't edit, one set per language
+  // the dashboard offers (keep in step with server/src/data/languages.js).
+  // Languages missing here use English. {brand} is replaced in poweredBy.
+  // !! Machine-quality drafts: have someone fluent review them before release.
+  var UI_TEXT = {
+    en: { alwaysActive: 'Always Active', close: 'Close', consentDialog: 'Cookie consent', poweredBy: 'Powered by {brand}', gpcHonoured: "Your browser's opt-out signal has been honoured." },
+    fr: { alwaysActive: 'Toujours actif', close: 'Fermer', consentDialog: 'Consentement aux cookies', poweredBy: 'Propulsé par {brand}', gpcHonoured: 'Le signal de refus de votre navigateur a été pris en compte.' },
+    de: { alwaysActive: 'Immer aktiv', close: 'Schließen', consentDialog: 'Cookie-Einwilligung', poweredBy: 'Bereitgestellt von {brand}', gpcHonoured: 'Das Widerspruchssignal Ihres Browsers wurde berücksichtigt.' },
+    es: { alwaysActive: 'Siempre activo', close: 'Cerrar', consentDialog: 'Consentimiento de cookies', poweredBy: 'Con la tecnología de {brand}', gpcHonoured: 'Se ha respetado la señal de exclusión de tu navegador.' },
+    hi: { alwaysActive: 'हमेशा सक्रिय', close: 'बंद करें', consentDialog: 'कुकी सहमति', poweredBy: '{brand} द्वारा संचालित', gpcHonoured: 'आपके ब्राउज़र के ऑप्ट-आउट सिग्नल का पालन किया गया है।' },
   };
 
   // Privacy overviews longer than this are cut short behind "Show more".
@@ -298,13 +318,37 @@
     '.cky-cookie th{width:30%;font-weight:600;}' +
     '.cky-empty{margin-top:10px;padding:10px;font-size:12px;text-align:center;background:rgba(127,127,127,.08);border-radius:4px;}' +
     '.cky-always{font-size:12px;font-weight:600;color:#008000;}' +
-    '.cky-switch{appearance:none;-webkit-appearance:none;width:38px;height:20px;border-radius:10px;background:var(--cky-preference-toggle-off,#d0d5d2);position:relative;cursor:pointer;margin:0;flex-shrink:0;}' +
-    '.cky-switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s;}' +
-    '.cky-switch:checked{background:var(--cky-preference-toggle-on,#1863dc);}' +
-    '.cky-switch:checked::after{transform:translateX(18px);}' +
-    '.cky-switch:focus-visible{outline:2px solid var(--cky-preference-toggle-on,#1863dc);outline-offset:2px;}' +
+    // The page's own input/button rules reach these too (input{padding:12px;
+    // border:1px solid} made the switch 38x26 with a grey border and the knob
+    // off-centre). So: .cky-root in front to outrank input / button /
+    // input[type=checkbox], and every property a site might set is pinned.
+    '.cky-root .cky-switch{appearance:none;-webkit-appearance:none;display:inline-block;vertical-align:middle;box-sizing:border-box;width:38px;height:20px;min-width:0;min-height:0;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:10px;box-shadow:none;outline:0;opacity:1;transform:none;font-size:0;background:var(--cky-preference-toggle-off,#d0d5d2);position:relative;cursor:pointer;flex-shrink:0;transition:background-color .15s;}' +
+    '.cky-root .cky-switch::before{content:none;display:none;}' +
+    '.cky-root .cky-switch::after{content:"";display:block;position:absolute;top:2px;left:2px;width:16px;height:16px;margin:0;border:0;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s;}' +
+    '.cky-root .cky-switch:checked{background:var(--cky-preference-toggle-on,#1863dc);}' +
+    '.cky-root .cky-switch:checked::after{transform:translateX(18px);}' +
+    '.cky-root .cky-switch:focus-visible{outline:2px solid var(--cky-preference-toggle-on,#1863dc);outline-offset:2px;}' +
     '.cky-optout-check{display:flex;align-items:center;gap:10px;margin:14px 0;font-weight:600;cursor:pointer;}' +
-    '.cky-optout-check input{width:18px;height:18px;margin:0;accent-color:var(--cky-preference-toggle-on,#1863dc);}' +
+    '.cky-gpc-note{margin:12px 0 0;padding:8px 12px;border-radius:4px;background:rgba(24,99,220,.08);font-size:13px;}' +
+    // Plain checkboxes (opt-out dialog, "inline" categories): the browser's
+    // own box, with any size, border or ::before the page gave checkboxes undone.
+    '.cky-root .cky-optout-check input,.cky-root .cky-inline input{appearance:auto;-webkit-appearance:checkbox;flex:none;width:18px;height:18px;min-width:0;min-height:0;margin:0;padding:0;border:0;box-shadow:none;accent-color:var(--cky-preference-toggle-on,#1863dc);}' +
+    '.cky-root .cky-inline input{width:16px;height:16px;}' +
+    '.cky-root .cky-optout-check input::before,.cky-root .cky-inline input::before{content:none;display:none;}' +
+    // Text-style buttons (category names, close ×, Show more, Do Not Sell):
+    // undo page rules such as button{min-width;margin;text-transform} and
+    // button:hover{background}.
+    '.cky-root .cky-cat-toggle,.cky-root .cky-close,.cky-root .cky-more,.cky-root .cky-dns{width:auto;height:auto;min-width:0;min-height:0;max-width:none;margin:0;border:0;border-radius:0;box-shadow:none;text-transform:none;letter-spacing:normal;text-decoration:none;}' +
+    '.cky-root .cky-more{margin-left:4px;}' +
+    '.cky-root .cky-dns{margin-top:8px;text-decoration:underline;}' +
+    '.cky-root .cky-cat-toggle:hover,.cky-root .cky-close:hover,.cky-root .cky-more:hover,.cky-root .cky-dns:hover{background:none;}' +
+    '.cky-root .cky-cat-toggle:hover,.cky-root .cky-close:hover{color:inherit;}' +
+    '.cky-root .cky-more:hover{color:var(--cky-preference-toggle-on,#1863dc);}' +
+    '.cky-root .cky-dns:hover{color:var(--cky-notice-customise-text,#1863dc);}' +
+    // Main buttons keep their own colours (set per scope above); here only
+    // the box: no page margins, shadows, minimum widths or capitals.
+    '.cky-root .cky-btn{width:auto;height:auto;min-width:0;min-height:0;max-width:none;margin:0;box-shadow:none;text-transform:none;letter-spacing:normal;text-decoration:none;line-height:1.4;}' +
+    '.cky-root p{line-height:1.5;letter-spacing:normal;}' +
     '.cky-pref-foot{display:flex;gap:10px;padding:14px 22px;border-top:1px solid var(--cky-preference-border,#eee);}' +
     '.cky-pushdown .cky-pref-foot{padding:12px 0 4px;}' +
     // Customer websites often style every <button> (padding, margins, fonts,
@@ -373,6 +417,53 @@
       merged[section] = Object.assign({}, DEFAULT_CONTENT[section], (content && content[section]) || {});
     });
     return merged;
+  }
+
+  // --- Language ----------------------------------------------------------------
+
+  // 'fr-CA', 'FR', 'fr_ca' → 'fr'. Sites only enable base languages.
+  function baseLanguage(code) {
+    return String(code || '').trim().toLowerCase().split(/[-_]/)[0];
+  }
+
+  // The first of these that the site has enabled: data-lang on the script
+  // tag, the page's <html lang>, the browser's languages (in the visitor's
+  // order), and finally the site's default language.
+  function pickLanguage(languages) {
+    var defaultLang = (languages && languages.default) || 'en';
+    var enabled = (languages && languages.enabled) || [defaultLang];
+    var candidates = [langOverride, document.documentElement.getAttribute('lang')].concat(
+      navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language]
+    );
+    for (var i = 0; i < candidates.length; i++) {
+      var code = baseLanguage(candidates[i]);
+      if (code && enabled.indexOf(code) !== -1) return code;
+    }
+    return defaultLang;
+  }
+
+  // The default language's text with the chosen translation laid over it.
+  // The server only sends fields that have been written, so anything not
+  // translated yet shows in the default language — never blank.
+  function translateContent(content, translation) {
+    if (!translation) return content;
+    Object.keys(content).forEach(function (section) {
+      if (translation[section]) content[section] = Object.assign({}, content[section], translation[section]);
+    });
+    return content;
+  }
+
+  // Copies of the categories with their name and description in `lang`.
+  // Keys stay the same, so saved choices and the Consent Log don't change.
+  function translateCategories(categories, lang) {
+    return categories.map(function (category) {
+      var translation = category.translations && category.translations[lang];
+      if (!translation) return category;
+      return Object.assign({}, category, {
+        label: translation.label || category.label,
+        description: translation.description || category.description,
+      });
+    });
   }
 
   // --- Consent enforcement: holding scripts back, deleting cookies -----------
@@ -575,7 +666,12 @@
   // the cky_consent cookie); with no choice yet, only "necessary" runs.
   (function applySavedChoiceEarly() {
     var saved = readSavedConsent();
-    if (saved && saved.choices) applyConsent(saved.choices, { consentId: saved.id });
+    if (!saved || !saved.choices) return;
+    // With GPC on, a choice saved without it may be overridden once we know
+    // whether this is the US opt-out banner. Until renderBanner decides,
+    // keep everything optional held back so no tracking script runs first.
+    if (gpcOn && !saved.gpc) return;
+    applyConsent(saved.choices, { consentId: saved.id });
   })();
 
   // Tagged scripts further down the page don't exist yet at this point:
@@ -583,9 +679,13 @@
   document.addEventListener('DOMContentLoaded', releaseAllowedScripts);
 
   function renderBanner(result) {
-    var categories = result.categories;
+    var lang = pickLanguage(result.languages);
+    var isDefaultLang = !result.languages || lang === result.languages.default;
+    var categories = isDefaultLang ? result.categories : translateCategories(result.categories, lang);
     var layout = Object.assign({}, DEFAULT_LAYOUT, result.layout || {});
     var content = mergeContent(result.content);
+    if (!isDefaultLang) translateContent(content, result.translations && result.translations[lang]);
+    var ui = UI_TEXT[lang] || UI_TEXT.en;
     var general = Object.assign({}, DEFAULT_GENERAL, result.general || {});
     // "Show banner" off, or this visitor is outside the geo-target: no banner,
     // no revisit button, and nothing held back.
@@ -609,13 +709,34 @@
         category.key === 'necessary' || (savedChoices ? !!savedChoices[category.key] : mode === 'us');
     });
 
+    // Global Privacy Control on the US opt-out banner: opt the visitor out,
+    // unless they made their choice with GPC already on (then it's theirs,
+    // e.g. they opted back in). GDPR needs nothing: it's opt-in anyway.
+    var gpcOptOut = mode === 'us' && general.respectGpc !== false && gpcOn && !(savedConsent && savedConsent.gpc);
+    if (gpcOptOut) {
+      categories.forEach(function (category) {
+        choices[category.key] = category.key === 'necessary';
+      });
+    }
+
     // The rule until the visitor chooses: their saved choice, or the
     // template's default (GDPR: only necessary; US opt-out: everything).
     applyConsent(choices, {
       consentId: consentId,
       mode: mode,
-      eventName: savedChoices || mode === 'us' ? 'cookieyes_banner_load' : null,
+      action: gpcOptOut ? 'gpc' : null,
+      eventName: gpcOptOut ? 'cookieyes_consent_update' : savedChoices || mode === 'us' ? 'cookieyes_banner_load' : null,
     });
+
+    // Saved and logged once: from now on the cookie says gpc: true, so the
+    // next page view keeps this choice instead of logging it again. No
+    // "reload on consent" here: the visitor didn't click anything.
+    if (gpcOptOut) {
+      if (!consentId) consentId = newConsentId();
+      saveConsentCookie();
+      deleteRefusedCookies(categories);
+      logConsent('gpc');
+    }
 
     var style = document.createElement('style');
     // (renderBanner is only called once <body> exists — see whenBodyReady.)
@@ -624,6 +745,9 @@
 
     var root = document.createElement('div');
     root.className = 'cky-root';
+    // Screen readers and the browser's fonts/hyphenation use the banner's
+    // language, which can differ from the page's.
+    root.setAttribute('lang', lang);
     root.setAttribute('style', colorsToCssVars(result.colors));
     document.body.appendChild(root);
 
@@ -631,7 +755,7 @@
     // 'preferences' — GDPR preference centre open
     // 'optout'      — US "Do Not Sell" dialog open
     // 'revisit'     — consent given: only the revisit button (if enabled)
-    var view = savedChoices ? 'revisit' : 'notice';
+    var view = savedChoices || gpcOptOut ? 'revisit' : 'notice';
     // Where the preference centre / opt-out dialog was opened from, so
     // closing it goes back there (and push-down knows the notice is gone).
     var openedFromRevisit = false;
@@ -640,6 +764,11 @@
 
     function isPushdown() {
       return layout.preferenceCenter === 'pushdown' && !openedFromRevisit;
+    }
+
+    // The opt-out dialog says the browser's signal was honoured.
+    function gpcHonoured() {
+      return gpcOn && general.respectGpc !== false && isOptedOut();
     }
 
     function isOptedOut() {
@@ -687,7 +816,7 @@
         .map(function (category) {
           var key = escapeHtml(category.key);
           var expanded = !!expandedCategories[category.key];
-          var control = category.key === 'necessary' ? '<span class="cky-always">Always Active</span>' : checkbox(category, 'cky-switch');
+          var control = category.key === 'necessary' ? '<span class="cky-always">' + escapeHtml(ui.alwaysActive) + '</span>' : checkbox(category, 'cky-switch');
           return (
             '<div class="cky-cat"><div class="cky-cat-head">' +
             '<button class="cky-cat-toggle" data-action="toggle-category" data-category="' + key + '" aria-expanded="' + expanded + '">' +
@@ -777,11 +906,11 @@
       var hasClose = mode === 'us' || content.notice.closeButton;
       return (
         '<div class="cky-notice cky-' + escapeHtml(layout.noticeType) + ' cky-pos-' + escapeHtml(layout.position) +
-        (hasClose ? ' cky-has-close' : '') + '" role="dialog" aria-label="Cookie consent">' +
-        (hasClose ? '<div class="cky-notice-close">' + closeButton('close-notice', 'Close') + '</div>' : '') +
+        (hasClose ? ' cky-has-close' : '') + '" role="dialog" aria-label="' + escapeHtml(ui.consentDialog) + '">' +
+        (hasClose ? '<div class="cky-notice-close">' + closeButton('close-notice', ui.close) + '</div>' : '') +
         '<p class="cky-title">' + escapeHtml(content.notice.title) + '</p>' +
         (mode === 'us' ? usNoticeInner() : gdprNoticeInner()) +
-        '<div class="cky-powered">Powered by <strong>CookieYes</strong></div>' +
+        '<div class="cky-powered">' + escapeHtml(ui.poweredBy).replace('{brand}', '<strong>CookieYes</strong>') + '</div>' +
         '</div>'
       );
     }
@@ -790,8 +919,9 @@
       var optOut = content.optOut;
       return (
         '<div class="cky-pref cky-pref-center" role="dialog" aria-label="' + escapeHtml(optOut.title) + '">' +
-        '<div class="cky-pref-head"><p class="cky-title">' + escapeHtml(optOut.title) + '</p>' + closeButton('cancel-optout', 'Close') + '</div>' +
+        '<div class="cky-pref-head"><p class="cky-title">' + escapeHtml(optOut.title) + '</p>' + closeButton('cancel-optout', ui.close) + '</div>' +
         '<div class="cky-pref-body"><p class="cky-overview">' + escapeHtml(optOut.description) + policyLink() + '</p>' +
+        (gpcHonoured() ? '<p class="cky-gpc-note" role="status">' + escapeHtml(ui.gpcHonoured) + '</p>' : '') +
         '<label class="cky-optout-check"><input type="checkbox" data-optout' + (isOptedOut() ? ' checked' : '') + '>' +
         escapeHtml(optOut.linkLabel) + '</label></div>' +
         '<div class="cky-pref-foot">' +
@@ -836,7 +966,7 @@
           '<div class="cky-pref cky-pref-' + (layout.preferenceCenter === 'sidebar' ? 'sidebar' : 'center') +
           '" role="dialog" aria-label="' + escapeHtml(content.preference.title) + '">' +
           '<div class="cky-pref-head"><p class="cky-title">' + escapeHtml(content.preference.title) + '</p>' +
-          closeButton('close-preferences', 'Close') + '</div>' +
+          closeButton('close-preferences', ui.close) + '</div>' +
           '<div class="cky-pref-body">' + overview() + categoryList() + '</div>' +
           preferenceFooter() +
           '</div>';
@@ -916,10 +1046,18 @@
       }
     }
 
+    // gpc: true marks a choice made while the browser sent GPC, so it isn't
+    // overridden by the signal on later page views.
+    function saveConsentCookie() {
+      var record = { v: 1, id: consentId, choices: choices, ts: Date.now() };
+      if (gpcOn) record.gpc = true;
+      setCookie(COOKIE_NAME, JSON.stringify(record), expiryDays);
+    }
+
     // action: what the visitor clicked — 'accept-all' | 'reject-all' | 'save' | 'close' | 'optout'.
     function finish(action) {
       if (!consentId) consentId = newConsentId();
-      setCookie(COOKIE_NAME, JSON.stringify({ v: 1, id: consentId, choices: choices, ts: Date.now() }), expiryDays);
+      saveConsentCookie();
       applyConsent(choices, { consentId: consentId, mode: mode, action: action, eventName: 'cookieyes_consent_update' });
       deleteRefusedCookies(categories);
       logConsent(action);
@@ -1048,7 +1186,17 @@
       .then(function (body) {
         var data = body.data || {};
         if (!data.categories || !data.categories.length) throw new Error('no categories for this site id');
-        return { source: 'remote', categories: data.categories, layout: data.layout, colors: data.colors, content: data.content, general: data.general };
+        return {
+          source: 'remote',
+          categories: data.categories,
+          layout: data.layout,
+          colors: data.colors,
+          content: data.content,
+          // Older servers send neither: the banner then shows `content` as before.
+          languages: data.languages,
+          translations: data.translations,
+          general: data.general,
+        };
       })
       .catch(function (err) {
         if (err.noBanner || attempt >= 2) throw err;
